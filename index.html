@@ -66,6 +66,7 @@
   <div class="dialog-head"><h2 id="exportDialogTitle">Export manuscript</h2><button class="icon-button close-dialog" aria-label="Close">×</button></div>
   <p class="muted">Export the text in the current card order. Descriptions and status are not included.</p>
   <label class="completed"><input type="checkbox" id="exportTitles"> Include card titles</label>
+  <label class="completed" style="margin-top:10px"><input type="checkbox" id="exportSeparator"> Separate cards with a line</label>
   <div class="dialog-footer"><button id="exportTxt" type="button">Plain text (.txt)</button><button id="exportDocx" class="primary" type="button">Word (.docx)</button></div>
 </dialog>
 <dialog id="installDialog" aria-labelledby="installHeading">
@@ -133,6 +134,6 @@
   update();
 })();
 </script>
-<script src="app.js"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

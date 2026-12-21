@@ -75,7 +75,7 @@ function dragMove(e){if(!drag||e.pointerId!==drag.pointerId)return;if(!drag.move
 function cleanupDrag(){if(!drag)return;const d=drag;d.element.removeEventListener('pointermove',dragMove);d.element.removeEventListener('pointerup',dragEnd);d.element.removeEventListener('pointercancel',dragCancel);try{d.element.releasePointerCapture(d.pointerId)}catch{}drag=null;return d}
 function dragEnd(){const d=cleanupDrag();if(d?.moved){save();render()}}
 function dragCancel(){const d=cleanupDrag();if(!d)return;const f=folder();if(f){const map=new Map(f.cards.map(c=>[c.id,c]));f.cards=d.original.map(id=>map.get(id)).filter(Boolean)}render()}
-function joinedText(f,titles){return f.cards.map(c=>titles?[c.title,c.text].filter(s=>s.length).join('\n'):c.text).join('\n\n')}
+function joinedText(f,titles,separators=false){return f.cards.map(c=>titles?[c.title,c.text].filter(s=>s.length).join('\n'):c.text).join(separators?'\n\n────────────────────\n\n':'\n\n')}
 function renderReader(){$('readerContent').textContent=joinedText(folder(),$('readerTitles').checked)||'No text yet.'}
 $('readAll').onclick=()=>{renderReader();$('readerDialog').showModal()};$('readerTitles').onchange=renderReader;
 $('exportOpen').onclick=()=>{$('exportDialog').showModal()};
@@ -89,16 +89,26 @@ function zip(entries){let files=[],central=[],offset=0,centralSize=0;for(const [
  const d=new Uint8Array(46+name.length),w=new DataView(d.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,0x800,true);w.setUint16(14,33,true);w.setUint32(16,crc,true);w.setUint32(20,data.length,true);w.setUint32(24,data.length,true);w.setUint16(28,name.length,true);w.setUint32(42,offset,true);d.set(name,46);files.push(h,data);central.push(d);offset+=h.length+data.length;centralSize+=d.length}
  const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);const all=new Uint8Array(offset+centralSize+22);let at=0;for(const a of [...files,...central,end]){all.set(a,at);at+=a.length}return all}
 const xml=t=>t.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-function docx(text){
- const paragraphs=text.replace(/\r\n?/g,'\n').split('\n').map(line=>'<w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r><w:t xml:space="preserve">'+xml(line)+'</w:t></w:r></w:p>').join('');
+function wordParagraph(line,center=false){
+ return '<w:p><w:pPr><w:spacing w:after="0"/>'+(center?'<w:jc w:val="center"/>':'')+'</w:pPr><w:r><w:t xml:space="preserve">'+xml(line)+'</w:t></w:r></w:p>';
+}
+function wordText(text,center=false){return text.replace(/\r\n?/g,'\n').split('\n').map(line=>wordParagraph(line,center)).join('')}
+function wordDivider(){return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="888888"/></w:pBdr><w:spacing w:before="120" w:after="120"/></w:pPr></w:p>'}
+function docx(f,titles,separators){
+ const paragraphs=f.cards.map(c=>{
+  const parts=[];
+  if(titles&&c.title.length)parts.push(wordText(c.title,true));
+  if(c.text.length||!parts.length)parts.push(wordText(c.text));
+  return parts.join('');
+ }).join(separators?wordDivider():wordParagraph(''));
  return zip([
  ['[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
  ['_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
  ['word/document.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+paragraphs+'<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>']
  ]);
 }
-$('exportTxt').onclick=()=>{const f=folder();download('\uFEFF'+joinedText(f,$('exportTitles').checked),'text/plain;charset=utf-8',safeName(f.name)+'.txt');$('exportDialog').close()};
-$('exportDocx').onclick=()=>{const f=folder();download(docx(joinedText(f,$('exportTitles').checked)),'application/vnd.openxmlformats-officedocument.wordprocessingml.document',safeName(f.name)+'.docx');$('exportDialog').close()};
+$('exportTxt').onclick=()=>{const f=folder();download('\uFEFF'+joinedText(f,$('exportTitles').checked,$('exportSeparator')?.checked===true),'text/plain;charset=utf-8',safeName(f.name)+'.txt');$('exportDialog').close()};
+$('exportDocx').onclick=()=>{const f=folder();download(docx(f,$('exportTitles').checked,$('exportSeparator')?.checked===true),'application/vnd.openxmlformats-officedocument.wordprocessingml.document',safeName(f.name)+'.docx');$('exportDialog').close()};
 $('backupButton').onclick=()=>download(JSON.stringify(state,null,2),'application/json','manuscript-cards-backup-'+new Date().toISOString().slice(0,10)+'.json');
 $('restoreButton').onclick=()=>$('restoreFile').click();
 $('restoreFile').onchange=async()=>{const file=$('restoreFile').files[0];$('restoreFile').value='';if(!file)return;try{const data=normalize(JSON.parse(await file.text()));if(!confirm('Restore this backup? It will replace all folders and cards on this device.'))return;state=data;storageOK=true;save();render()}catch(e){alert('Could not restore backup. '+e.message)}};
