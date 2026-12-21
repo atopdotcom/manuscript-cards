@@ -12,7 +12,7 @@
 <body>
 <header class="topbar">
   <div class="brand"><span class="brandmark" aria-hidden="true">▤</span><h1>Manuscript Cards</h1></div>
-  <div class="topactions"><span class="save-status" id="saveStatus" role="status">Saved on this device</span><button id="backupButton" class="small" type="button">Backup</button><button id="restoreButton" class="small" type="button">Restore</button><input id="restoreFile" type="file" accept=".json,application/json" hidden></div>
+  <div class="topactions"><span class="save-status" id="saveStatus" role="status">Saved on this device</span><button id="installButton" class="small" type="button" style="background:#f5f8f4;color:#203c34;border-color:#f5f8f4">Install App</button><button id="backupButton" class="small" type="button">Backup</button><button id="restoreButton" class="small" type="button">Restore</button><input id="restoreFile" type="file" accept=".json,application/json" hidden></div>
 </header>
 <div id="storageWarning" class="warning" role="alert" hidden></div>
 <main class="workspace">
@@ -68,6 +68,71 @@
   <label class="completed"><input type="checkbox" id="exportTitles"> Include card titles</label>
   <div class="dialog-footer"><button id="exportTxt" type="button">Plain text (.txt)</button><button id="exportDocx" class="primary" type="button">Word (.docx)</button></div>
 </dialog>
+<dialog id="installDialog" aria-labelledby="installHeading">
+  <div class="dialog-head"><h2 id="installHeading">Install Manuscript Cards</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div>
+  <div id="installAlready" hidden><p>Manuscript Cards is already installed as an app.</p></div>
+  <div id="installApple" hidden>
+    <p>On iPhone or iPad, open this page in Safari.</p>
+    <ol><li>Tap <strong>Share</strong>.</li><li>Tap <strong>Add to Home Screen</strong> (under More if needed).</li><li>Enable <strong>Open as Web App</strong> if shown, then tap <strong>Add</strong>.</li></ol>
+  </div>
+  <div id="installDesktop" hidden>
+    <p>Your browser hasn't offered an automatic installation prompt. Use one of these options:</p>
+    <p><strong>Chrome:</strong> ⋮ → Cast, save, and share → Install page as app.</p>
+    <p><strong>Edge:</strong> ⋯ → More tools → Apps → Install this site as an app.</p>
+    <p>If your browser is full screen, press <strong>F11</strong> to show its toolbar.</p>
+    <p><strong>Windows desktop shortcut:</strong> Right-click an empty area on your desktop, select New → Shortcut, paste the address below, and select Next → Finish.</p>
+    <label for="installAddress">App address</label>
+    <input id="installAddress" readonly value="https://atopdotcom.github.io/manuscript-cards/" style="margin-bottom:10px">
+    <button id="copyInstallAddress" type="button">Copy address</button>
+    <span id="copyInstallStatus" role="status" class="muted"></span>
+  </div>
+  <div class="dialog-footer"><button type="button" class="primary close-dialog">Close</button></div>
+</dialog>
+<script>
+(() => {
+  let deferredPrompt = null;
+  let installed = false;
+  const button = document.getElementById('installButton');
+  const dialog = document.getElementById('installDialog');
+  const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const isAppleMobile = () => /iPad|iPhone|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const update = () => { button.textContent = standalone() || installed ? 'App Installed' : 'Install App'; };
+  const showHelp = () => {
+    const isInstalled = standalone() || installed;
+    document.getElementById('installAlready').hidden = !isInstalled;
+    document.getElementById('installApple').hidden = isInstalled || !isAppleMobile();
+    document.getElementById('installDesktop').hidden = isInstalled || isAppleMobile();
+    if (!dialog.open) dialog.showModal();
+  };
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault();
+    deferredPrompt = event;
+  });
+  window.addEventListener('appinstalled', () => {
+    installed = true;
+    deferredPrompt = null;
+    update();
+    if (dialog.open) dialog.close();
+  });
+  button.addEventListener('click', async () => {
+    if (standalone() || installed || !deferredPrompt) { showHelp(); return; }
+    const prompt = deferredPrompt;
+    deferredPrompt = null;
+    try {
+      await prompt.prompt();
+      const choice = await prompt.userChoice;
+      if (choice.outcome === 'accepted') { installed = true; update(); }
+    } catch { showHelp(); }
+  });
+  document.getElementById('copyInstallAddress').addEventListener('click', async () => {
+    const address = document.getElementById('installAddress');
+    const status = document.getElementById('copyInstallStatus');
+    try { await navigator.clipboard.writeText(address.value); status.textContent = 'Copied'; }
+    catch { address.focus(); address.select(); status.textContent = 'Selected. Press Ctrl+C to copy.'; }
+  });
+  update();
+})();
+</script>
 <script src="app.js"></script>
 </body>
 </html>
