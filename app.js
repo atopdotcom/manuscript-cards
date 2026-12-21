@@ -4,7 +4,7 @@ const STORE='manuscript-cards-v1';
 const COLORS={White:'#ffffff',Cream:'#f8edce',Sage:'#e1eedb',Blue:'#dfeaf5',Pink:'#f5e0e7',Lavender:'#eae3f6',Peach:'#f9e5d3',Gray:'#e5e9e7'};
 const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
 const blank=()=>({version:1,active:null,folders:[]});
-let state=blank(),editingId=null,renaming=false,drag=null,storageOK=true;
+let state=blank(),editingId=null,renaming=false,drag=null,storageOK=true,lastSaveOK=true,restoreInProgress=false;
 function normalize(raw){
  if(!raw||raw.version!==1||!Array.isArray(raw.folders))throw new Error('Unsupported backup format.');
  const used=new Set();const id=x=>{let v=typeof x==='string'&&x&&!used.has(x)?x:uid();used.add(v);return v};
@@ -13,11 +13,11 @@ function normalize(raw){
  return {version:1,active:folders.some(f=>f.id===raw.active)?raw.active:(folders[0]?.id||null),folders};
 }
 function warning(message){$('storageWarning').hidden=false;$('storageWarning').textContent=message}
-try{let raw=localStorage.getItem(STORE);if(raw)state=normalize(JSON.parse(raw))}catch(e){storageOK=false;warning('Stored data could not be loaded. Do not overwrite it. Restore a backup to continue.')}
+try{let raw=localStorage.getItem(STORE);if(raw)state=normalize(JSON.parse(raw))}catch(e){storageOK=false;lastSaveOK=false;warning('Stored data could not be loaded. Do not overwrite it. Restore a backup to continue.')}
 function save(){
- if(!storageOK){$('saveStatus').textContent='Not saved';return;}
- try{localStorage.setItem(STORE,JSON.stringify(state));$('saveStatus').textContent='Saved on this device';$('storageWarning').hidden=true;}
- catch(e){$('saveStatus').textContent='Not saved';warning('This device could not save your changes. Download a Backup now to protect your writing.')}
+ if(!storageOK){lastSaveOK=false;$('saveStatus').textContent='Not saved';return;}
+ try{localStorage.setItem(STORE,JSON.stringify(state));lastSaveOK=true;$('saveStatus').textContent='Saved on this device';$('storageWarning').hidden=true;}
+ catch(e){lastSaveOK=false;$('saveStatus').textContent='Not saved';warning('This device could not save your changes. Download a Backup now to protect your writing.')}
 }
 const folder=()=>state.folders.find(f=>f.id===state.active);
 const current=()=>folder()?.cards.find(c=>c.id===editingId);
@@ -111,6 +111,109 @@ $('exportTxt').onclick=()=>{const f=folder();download('\uFEFF'+joinedText(f,$('e
 $('exportDocx').onclick=()=>{const f=folder();download(docx(f,$('exportTitles').checked,$('exportSeparator')?.checked===true),'application/vnd.openxmlformats-officedocument.wordprocessingml.document',safeName(f.name)+'.docx');$('exportDialog').close()};
 $('backupButton').onclick=()=>download(JSON.stringify(state,null,2),'application/json','manuscript-cards-backup-'+new Date().toISOString().slice(0,10)+'.json');
 $('restoreButton').onclick=()=>$('restoreFile').click();
-$('restoreFile').onchange=async()=>{const file=$('restoreFile').files[0];$('restoreFile').value='';if(!file)return;try{const data=normalize(JSON.parse(await file.text()));if(!confirm('Restore this backup? It will replace all folders and cards on this device.'))return;state=data;storageOK=true;save();render()}catch(e){alert('Could not restore backup. '+e.message)}};
+$('restoreFile').onchange=async()=>{const file=$('restoreFile').files[0];$('restoreFile').value='';if(!file)return;restoreInProgress=true;try{const data=normalize(JSON.parse(await file.text()));if(!confirm('Restore this backup? It will replace all folders and cards on this device.'))return;state=data;storageOK=true;save();render()}catch(e){alert('Could not restore backup. '+e.message)}finally{restoreInProgress=false}};
 render();
-if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
+
+
+// Installed status and current release are independent; manuscript storage is untouched.
+(()=>{
+ const version=globalThis.MANUSCRIPT_VERSION;
+ const label=$('versionLabel'),status=$('updateStatus'),button=$('updateButton');
+ if(!label||!status||!button)return;
+ label.textContent=version?'Version '+version:'Version unknown';
+ const say=text=>{status.textContent=text};
+ const support='serviceWorker'in navigator&&window.isSecureContext;
+ if(!support){
+  say('Offline installation unavailable');
+  button.disabled=true;
+  return;
+ }
+ const sw=navigator.serviceWorker;
+ let reg=null,checking=false,pending=false,reloading=false,watched=null,checkTimer=null,readyVersion=null;
+ function workerRelease(worker){
+  return new Promise(resolve=>{
+   if(!worker){resolve(null);return}
+   const channel=new MessageChannel();
+   const timeout=setTimeout(()=>{channel.port1.close();resolve(null)},1500);
+   channel.port1.onmessage=e=>{clearTimeout(timeout);channel.port1.close();resolve(e.data?.version||null)};
+   try{worker.postMessage({type:'GET_RELEASE'},[channel.port2])}catch{clearTimeout(timeout);channel.port1.close();resolve(null)}
+  });
+ }
+ function finishUpdate(){
+  if(!pending||reloading)return;
+  if(document.visibilityState==='hidden')return;
+  if(!lastSaveOK||!storageOK){say('Update ready. Back up unsaved writing first.');return}
+  if(restoreInProgress||drag||document.querySelector('dialog[open]')){say('Update ready. Finish editing to apply.');return}
+  reloading=true;
+  location.reload();
+ }
+ async function inspectController(){
+  const controller=sw.controller;
+  const installedVersion=await workerRelease(controller);
+  if(installedVersion&&controller===sw.controller){
+   readyVersion=installedVersion;
+   if(installedVersion!==version){
+    pending=true;button.dataset.ready='true';button.textContent='Apply update';
+    say('Update ready: '+installedVersion);finishUpdate();
+    return true;
+   }
+   if(!pending&&!checking&&!reg?.installing)say(navigator.onLine?'Available offline':'Offline · saved locally');
+   return true;
+  }
+  return false;
+ }
+ function watchInstalling(){
+  const worker=reg?.installing;
+  if(!worker||worker===watched)return;
+  watched=worker;say('Downloading update…');
+  worker.addEventListener('statechange',()=>{
+   if(worker.state==='installed'||worker.state==='activating')say('Preparing update…');
+   if(worker.state==='redundant'&&!pending){say('Download incomplete. Try again.')}
+   if(worker.state==='activated')void inspectController();
+  });
+ }
+ async function checkUpdates(){
+  if(pending){finishUpdate();return}
+  if(checking)return;
+  if(!navigator.onLine){say(readyVersion===version?'Offline · saved locally':'Offline · cannot check');return}
+  if(!reg){say('Preparing offline access…');return}
+  if(reg.installing){watchInstalling();return}
+  checking=true;button.disabled=true;say('Checking for updates…');
+  try{
+   await reg.update();
+   watchInstalling();
+   const ready=await inspectController();
+   if(!pending&&!reg.installing)say(ready?'Up to date · available offline':'Preparing offline access…');
+  }catch{
+   if(!pending)say(readyVersion===version?'Check failed · offline copy ready':'Check failed. Try again.');
+  }finally{checking=false;button.disabled=false}
+ }
+ function scheduleCheck(){
+  clearTimeout(checkTimer);
+  if(document.visibilityState!=='hidden')checkTimer=setTimeout(()=>void checkUpdates(),500);
+ }
+ sw.addEventListener('controllerchange',()=>void inspectController());
+ window.addEventListener('online',scheduleCheck);
+ window.addEventListener('offline',()=>{if(!pending)say(readyVersion===version?'Offline · saved locally':'Offline · cannot check')});
+ window.addEventListener('focus',scheduleCheck);
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){finishUpdate();scheduleCheck()}});
+ document.addEventListener('close',()=>setTimeout(finishUpdate,0),true);
+ document.addEventListener('pointerup',()=>setTimeout(finishUpdate,0),true);
+ document.addEventListener('pointercancel',()=>setTimeout(finishUpdate,0),true);
+ button.addEventListener('click',()=>pending?finishUpdate():void checkUpdates());
+ setInterval(()=>{
+  if(document.visibilityState==='visible'){
+   if(pending)finishUpdate();else void checkUpdates();
+  }
+ },5*60*1000);
+ // Poll only while an already-downloaded update is waiting for safe application.
+ setInterval(()=>{if(pending)finishUpdate()},1000);
+ say('Preparing offline access…');
+ sw.register('./sw.js',{updateViaCache:'none'}).then(async registration=>{
+  reg=registration;
+  reg.addEventListener('updatefound',watchInstalling);
+  watchInstalling();
+  await inspectController();
+  if(!pending&&!reg.installing)void checkUpdates();
+ }).catch(()=>say('Offline download failed. Reopen when online.'));
+})();

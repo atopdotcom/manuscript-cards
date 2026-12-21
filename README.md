@@ -9,3 +9,6 @@ A simple offline-capable writing workspace for poems, stories, and novels. Organ
 - All runtime assets are local to the repository. No external libraries or backend.
 
 Open index.html in a browser to run. HTTPS hosting enables offline caching after an initial online visit.
+
+## Releases
+Set the authoritative release identifier in `release.js` (YYYYMMDD-HHMM, Vancouver local time) for every deployment. The page displays this identifier, and the service worker uses it to name its complete offline cache. The app checks for a new service worker on startup, when returning to the foreground, after reconnecting, every five minutes while visible, or by selecting **Check for updates**. Updates download automatically and replace the previous offline app cache only after successful installation. The app reloads when it is safe (no open dialog, drag, restore, or unsuccessful manuscript save). Local manuscript data is never part of a release cache.
