@@ -1,0 +1,106 @@
+'use strict';
+const $=id=>document.getElementById(id);
+const STORE='manuscript-cards-v1';
+const COLORS={White:'#ffffff',Cream:'#f8edce',Sage:'#e1eedb',Blue:'#dfeaf5',Pink:'#f5e0e7',Lavender:'#eae3f6',Peach:'#f9e5d3',Gray:'#e5e9e7'};
+const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+const blank=()=>({version:1,active:null,folders:[]});
+let state=blank(),editingId=null,renaming=false,drag=null,storageOK=true;
+function normalize(raw){
+ if(!raw||raw.version!==1||!Array.isArray(raw.folders))throw new Error('Unsupported backup format.');
+ const used=new Set();const id=x=>{let v=typeof x==='string'&&x&&!used.has(x)?x:uid();used.add(v);return v};
+ const str=x=>typeof x==='string'?x:'';
+ const folders=raw.folders.map(f=>{if(!f||!Array.isArray(f.cards))throw new Error('Invalid folder.');return {id:id(f.id),name:str(f.name).trim()||'Untitled folder',cards:f.cards.map(c=>{if(!c||typeof c!=='object')throw new Error('Invalid card.');return {id:id(c.id),title:str(c.title),description:str(c.description),text:str(c.text),color:Object.hasOwn(COLORS,c.color)?c.color:'White',done:c.done===true}})}});
+ return {version:1,active:folders.some(f=>f.id===raw.active)?raw.active:(folders[0]?.id||null),folders};
+}
+function warning(message){$('storageWarning').hidden=false;$('storageWarning').textContent=message}
+try{let raw=localStorage.getItem(STORE);if(raw)state=normalize(JSON.parse(raw))}catch(e){storageOK=false;warning('Stored data could not be loaded. Do not overwrite it. Restore a backup to continue.')}
+function save(){
+ if(!storageOK){$('saveStatus').textContent='Not saved';return;}
+ try{localStorage.setItem(STORE,JSON.stringify(state));$('saveStatus').textContent='Saved on this device';$('storageWarning').hidden=true;}
+ catch(e){$('saveStatus').textContent='Not saved';warning('This device could not save your changes. Download a Backup now to protect your writing.')}
+}
+const folder=()=>state.folders.find(f=>f.id===state.active);
+const current=()=>folder()?.cards.find(c=>c.id===editingId);
+const countWords=t=>t.trim()?t.trim().split(/\s+/u).length:0;
+const plur=(n,s)=>n+' '+s+(n===1?'':'s');
+function el(tag,cl,txt){const e=document.createElement(tag);if(cl)e.className=cl;if(txt!==undefined)e.textContent=txt;return e}
+function setFolder(id){state.active=id;save();render()}
+function render(){
+ const f=folder();const list=$('folderList');list.replaceChildren();
+ for(const item of state.folders){
+  const b=el('button','folder-row'+(item.id===state.active?' active':''));b.type='button';b.dataset.id=item.id;b.setAttribute('aria-current',item.id===state.active?'true':'false');b.append(el('span','folder-icon'),el('span','folder-name',item.name),el('span','folder-count',String(item.cards.length)));b.onclick=()=>setFolder(item.id);list.append(b);
+ }
+ $('emptyState').hidden=!!f;$('boardContent').hidden=!f;
+ if(!f)return;
+ $('folderTitle').textContent=f.name;
+ const done=f.cards.filter(c=>c.done).length;const words=f.cards.reduce((s,c)=>s+countWords(c.text),0);
+ $('folderStats').textContent=plur(f.cards.length,'card')+' · '+done+' completed · '+plur(words,'word');
+ $('boardHint').hidden=f.cards.length===0;$('emptyCards').hidden=f.cards.length!==0;$('readAll').disabled=$('exportOpen').disabled=f.cards.length===0;
+ const grid=$('cardGrid');grid.replaceChildren();
+ for(const c of f.cards){
+  const item=el('article','card');item.style.setProperty('--card-bg',COLORS[c.color]);item.dataset.id=c.id;item.tabIndex=0;item.setAttribute('aria-label',c.title||'Untitled card');
+  const head=el('div','card-head');head.append(el('h3','',c.title||'Untitled card'));
+  const handle=el('button','drag-handle','⠿');handle.type='button';handle.setAttribute('aria-label','Drag to reorder card');handle.title='Drag to reorder';handle.tabIndex=-1;handle.onpointerdown=e=>startDrag(e,c.id);handle.onclick=e=>e.stopPropagation();head.append(handle);item.append(head);
+  const desc=el('p','card-description',c.description||c.text||'No text yet');item.append(desc);
+  const bottom=el('div','card-bottom'),label=el('label','completed'),check=el('input');check.type='checkbox';check.checked=c.done;check.setAttribute('aria-label','Completed');label.append(check,document.createTextNode('Done'));label.onclick=e=>e.stopPropagation();check.onchange=()=>{c.done=check.checked;save();render()};bottom.append(label,el('span','',plur(countWords(c.text),'word')));item.append(bottom);
+  item.onclick=()=>openCard(c.id);item.onkeydown=e=>{if(e.target===item&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openCard(c.id)}};grid.append(item);
+ }
+}
+function openFolderDialog(rename=false){
+ renaming=rename;$('folderDialogTitle').textContent=rename?'Rename folder':'New folder';$('folderName').value=rename?folder().name:'';$('folderDialog').showModal();$('folderName').focus();
+}
+$('newFolder').onclick=$('emptyCreate').onclick=()=>openFolderDialog();
+$('renameFolder').onclick=()=>openFolderDialog(true);
+$('folderForm').onsubmit=e=>{e.preventDefault();const name=$('folderName').value.trim();if(!name)return;if(renaming&&folder())folder().name=name;else{const f={id:uid(),name,cards:[]};state.folders.push(f);state.active=f.id}save();$('folderDialog').close();render()};
+$('deleteFolder').onclick=()=>{const f=folder();if(!f)return;if(!confirm('Delete "'+f.name+'" and all its cards? This cannot be undone.'))return;state.folders=state.folders.filter(x=>x!==f);state.active=state.folders[0]?.id||null;save();render()};
+function newCard(){const f=folder();if(!f)return;const c={id:uid(),title:'',description:'',text:'',color:'White',done:false};f.cards.push(c);save();render();openCard(c.id,true)}
+$('addCard').onclick=$('emptyAdd').onclick=newCard;
+function renderPalette(c){$('palette').replaceChildren();for(const [k,v] of Object.entries(COLORS)){const b=el('button');b.type='button';b.title=k;b.setAttribute('aria-label',k);b.setAttribute('aria-pressed',String(k===c.color));b.style.setProperty('--swatch',v);b.onclick=()=>{c.color=k;save();renderPalette(c)};$('palette').append(b)}}
+function editorInfo(){const c=current(),f=folder();if(!c||!f)return;$('editorWords').textContent=plur(countWords(c.text),'word');const i=f.cards.indexOf(c);$('moveEarlier').disabled=i===0;$('moveLater').disabled=i===f.cards.length-1}
+function openCard(id,focusTitle=false){editingId=id;const c=current();if(!c)return;$('cardTitle').value=c.title;$('cardDescription').value=c.description;$('cardText').value=c.text;$('cardDone').checked=c.done;renderPalette(c);editorInfo();$('editorDialog').showModal();if(focusTitle)$('cardTitle').focus();else $('editorHeading').setAttribute('tabindex','-1'),$('editorHeading').focus()}
+for(const [id,key] of [['cardTitle','title'],['cardDescription','description'],['cardText','text']])$(id).addEventListener('input',()=>{const c=current();if(c){c[key]=$(id).value;save();editorInfo()}});
+$('cardDone').onchange=()=>{const c=current();if(c){c.done=$('cardDone').checked;save()}};
+function moveCard(offset){const c=current(),f=folder();if(!c||!f)return;const i=f.cards.indexOf(c),to=i+offset;if(to<0||to>=f.cards.length)return;f.cards.splice(i,1);f.cards.splice(to,0,c);save();editorInfo()}
+$('moveEarlier').onclick=()=>moveCard(-1);$('moveLater').onclick=()=>moveCard(1);
+$('deleteCard').onclick=()=>{const c=current();if(!c||!confirm('Delete this card? This cannot be undone.'))return;folder().cards=folder().cards.filter(x=>x!==c);save();$('editorDialog').close()};
+$('editorDialog').addEventListener('close',()=>{editingId=null;render()});
+for(const b of document.querySelectorAll('.close-dialog'))b.onclick=()=>b.closest('dialog').close();
+function startDrag(e,id){if(e.button!==0||drag)return;e.stopPropagation();e.preventDefault();const element=e.currentTarget;drag={id,element,pointerId:e.pointerId,x:e.clientX,y:e.clientY,moved:false,original:folder().cards.map(c=>c.id)};element.setPointerCapture(e.pointerId);element.addEventListener('pointermove',dragMove);element.addEventListener('pointerup',dragEnd);element.addEventListener('pointercancel',dragCancel)}
+function reorderAt(x,y){const f=folder();if(!f)return;const hit=document.elementFromPoint(x,y)?.closest('.card');if(!hit||hit.dataset.id===drag.id)return;const from=f.cards.findIndex(c=>c.id===drag.id),to=f.cards.findIndex(c=>c.id===hit.dataset.id);if(from<0||to<0)return;const items=$('cardGrid');const moving=drag.element.closest('.card'),rect=hit.getBoundingClientRect(),sameRow=Math.abs(moving.getBoundingClientRect().top-rect.top)<rect.height/2;if(sameRow){if(from<to&&x<rect.left+rect.width*.4)return;if(from>to&&x>rect.left+rect.width*.6)return}else{if(from<to&&y<rect.top+rect.height*.35)return;if(from>to&&y>rect.top+rect.height*.65)return}
+ const [c]=f.cards.splice(from,1);f.cards.splice(to,0,c);
+ // Move the node instead of recreating it, preserving pointer capture.
+ if(from<to)hit.after(moving);else hit.before(moving);try{drag.element.setPointerCapture(drag.pointerId)}catch{}
+}
+function dragMove(e){if(!drag||e.pointerId!==drag.pointerId)return;if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<7)return;drag.moved=true;drag.element.closest('.card').classList.add('is-dragging');if(e.clientY>innerHeight-65)window.scrollBy(0,15);else if(e.clientY<65)window.scrollBy(0,-15);reorderAt(e.clientX,e.clientY)}
+function cleanupDrag(){if(!drag)return;const d=drag;d.element.removeEventListener('pointermove',dragMove);d.element.removeEventListener('pointerup',dragEnd);d.element.removeEventListener('pointercancel',dragCancel);try{d.element.releasePointerCapture(d.pointerId)}catch{}drag=null;return d}
+function dragEnd(){const d=cleanupDrag();if(d?.moved){save();render()}}
+function dragCancel(){const d=cleanupDrag();if(!d)return;const f=folder();if(f){const map=new Map(f.cards.map(c=>[c.id,c]));f.cards=d.original.map(id=>map.get(id)).filter(Boolean)}render()}
+function joinedText(f,titles){return f.cards.map(c=>titles?[c.title,c.text].filter(s=>s.length).join('\n'):c.text).join('\n\n')}
+function renderReader(){$('readerContent').textContent=joinedText(folder(),$('readerTitles').checked)||'No text yet.'}
+$('readAll').onclick=()=>{renderReader();$('readerDialog').showModal()};$('readerTitles').onchange=renderReader;
+$('exportOpen').onclick=()=>{$('exportDialog').showModal()};
+function safeName(name){return name.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').replace(/[. ]+$/,'').slice(0,100)||'manuscript'}
+function download(bytes,type,name){const b=new Blob([bytes],{type}),a=el('a');a.href=URL.createObjectURL(b);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
+// Minimal standards-based, uncompressed ZIP package for genuine Word DOCX files.
+const enc=new TextEncoder();
+const crcTable=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0});
+function crc32(bytes){let c=0xffffffff;for(const b of bytes)c=(c>>>8)^crcTable[(c^b)&255];return(c^0xffffffff)>>>0}
+function zip(entries){let files=[],central=[],offset=0,centralSize=0;for(const [path,content] of entries){const name=enc.encode(path),data=enc.encode(content),crc=crc32(data);const h=new Uint8Array(30+name.length),v=new DataView(h.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint16(12,33,true);v.setUint32(14,crc,true);v.setUint32(18,data.length,true);v.setUint32(22,data.length,true);v.setUint16(26,name.length,true);h.set(name,30);
+ const d=new Uint8Array(46+name.length),w=new DataView(d.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,0x800,true);w.setUint16(14,33,true);w.setUint32(16,crc,true);w.setUint32(20,data.length,true);w.setUint32(24,data.length,true);w.setUint16(28,name.length,true);w.setUint32(42,offset,true);d.set(name,46);files.push(h,data);central.push(d);offset+=h.length+data.length;centralSize+=d.length}
+ const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,entries.length,true);v.setUint16(10,entries.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);const all=new Uint8Array(offset+centralSize+22);let at=0;for(const a of [...files,...central,end]){all.set(a,at);at+=a.length}return all}
+const xml=t=>t.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+function docx(text){
+ const paragraphs=text.replace(/\r\n?/g,'\n').split('\n').map(line=>'<w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r><w:t xml:space="preserve">'+xml(line)+'</w:t></w:r></w:p>').join('');
+ return zip([
+ ['[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+ ['_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+ ['word/document.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+paragraphs+'<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>']
+ ]);
+}
+$('exportTxt').onclick=()=>{const f=folder();download('\uFEFF'+joinedText(f,$('exportTitles').checked),'text/plain;charset=utf-8',safeName(f.name)+'.txt');$('exportDialog').close()};
+$('exportDocx').onclick=()=>{const f=folder();download(docx(joinedText(f,$('exportTitles').checked)),'application/vnd.openxmlformats-officedocument.wordprocessingml.document',safeName(f.name)+'.docx');$('exportDialog').close()};
+$('backupButton').onclick=()=>download(JSON.stringify(state,null,2),'application/json','manuscript-cards-backup-'+new Date().toISOString().slice(0,10)+'.json');
+$('restoreButton').onclick=()=>$('restoreFile').click();
+$('restoreFile').onchange=async()=>{const file=$('restoreFile').files[0];$('restoreFile').value='';if(!file)return;try{const data=normalize(JSON.parse(await file.text()));if(!confirm('Restore this backup? It will replace all folders and cards on this device.'))return;state=data;storageOK=true;save();render()}catch(e){alert('Could not restore backup. '+e.message)}};
+render();
+if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js').catch(()=>{});

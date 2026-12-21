@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#203c34">
+<title>Manuscript Cards</title>
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="brandmark" aria-hidden="true">▤</span><h1>Manuscript Cards</h1></div>
+  <div class="topactions"><span class="save-status" id="saveStatus" role="status">Saved on this device</span><button id="backupButton" class="small" type="button">Backup</button><button id="restoreButton" class="small" type="button">Restore</button><input id="restoreFile" type="file" accept=".json,application/json" hidden></div>
+</header>
+<div id="storageWarning" class="warning" role="alert" hidden></div>
+<main class="workspace">
+  <aside class="sidebar">
+    <div class="sidebar-heading"><h2>Folders</h2><button id="newFolder" class="primary small" type="button">+ New folder</button></div>
+    <nav id="folderList" aria-label="Folders"></nav>
+    <p class="sidebar-note">Your writing stays on this device. Use Backup to keep a separate copy.</p>
+  </aside>
+  <section class="board">
+    <div id="emptyState" class="empty">
+      <div class="empty-icon" aria-hidden="true">▤</div>
+      <h2>Start a manuscript</h2>
+      <p>Create a folder for a poem, story or book.</p>
+      <button id="emptyCreate" class="primary" type="button">+ New folder</button>
+    </div>
+    <div id="boardContent" hidden>
+      <div class="board-header">
+        <div><div class="title-row"><h2 id="folderTitle"></h2><button id="renameFolder" class="icon-button" title="Rename folder" aria-label="Rename folder">✎</button><button id="deleteFolder" class="icon-button danger" title="Delete folder" aria-label="Delete folder">×</button></div><div id="folderStats" class="muted"></div></div>
+        <div class="board-actions"><button id="readAll" type="button">Read All</button><button id="exportOpen" type="button">Export</button><button id="addCard" class="primary" type="button">+ New card</button></div>
+      </div>
+      <div id="boardHint" class="board-hint" hidden>Drag cards by their handles to change the order. Tap a card to edit.</div>
+      <div id="cardGrid" class="card-grid"></div>
+      <div id="emptyCards" class="empty compact" hidden><h3>No cards yet</h3><p>Write your first fragment, scene or stanza.</p><button id="emptyAdd" class="primary">+ New card</button></div>
+    </div>
+  </section>
+</main>
+<dialog id="folderDialog" aria-labelledby="folderDialogTitle">
+  <form id="folderForm">
+    <div class="dialog-head"><h2 id="folderDialogTitle">New folder</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div>
+    <label for="folderName">Folder name</label><input id="folderName" required maxlength="200" autocomplete="off" placeholder="e.g. My novel">
+    <div class="dialog-footer"><button type="button" class="close-dialog">Cancel</button><button type="submit" class="primary">Save</button></div>
+  </form>
+</dialog>
+<dialog id="editorDialog" class="editor-dialog" aria-labelledby="editorHeading">
+  <div class="dialog-head"><h2 id="editorHeading">Edit card</h2><button class="icon-button close-dialog" aria-label="Close card">×</button></div>
+  <div class="editor-body">
+    <label for="cardTitle">Title</label><input id="cardTitle" autocomplete="off" placeholder="Card title">
+    <label for="cardDescription">Description</label><textarea id="cardDescription" rows="3" placeholder="Brief summary"></textarea>
+    <label for="cardText">Text</label><textarea id="cardText" class="manuscript-input" rows="12" placeholder="Write here…"></textarea>
+    <div class="editor-tools"><div><div class="field-label">Color</div><div id="palette" class="palette" role="group" aria-label="Card color"></div></div><label class="completed"><input id="cardDone" type="checkbox"> Completed</label></div>
+    <div class="move-tools"><button id="moveEarlier" type="button">Move earlier</button><button id="moveLater" type="button">Move later</button><span class="muted" id="editorWords"></span></div>
+  </div>
+  <div class="dialog-footer editor-footer"><button class="danger" id="deleteCard" type="button">Delete card</button><button class="primary close-dialog" type="button">Done</button></div>
+</dialog>
+<dialog id="readerDialog" class="reader-dialog" aria-labelledby="readerHeading">
+  <div class="dialog-head"><h2 id="readerHeading">Read All</h2><button class="icon-button close-dialog" aria-label="Close">×</button></div>
+  <div class="reader-controls"><label class="completed"><input type="checkbox" id="readerTitles"> Include card titles</label></div>
+  <article id="readerContent" class="reader-content"></article>
+</dialog>
+<dialog id="exportDialog" aria-labelledby="exportDialogTitle">
+  <div class="dialog-head"><h2 id="exportDialogTitle">Export manuscript</h2><button class="icon-button close-dialog" aria-label="Close">×</button></div>
+  <p class="muted">Export the text in the current card order. Descriptions and status are not included.</p>
+  <label class="completed"><input type="checkbox" id="exportTitles"> Include card titles</label>
+  <div class="dialog-footer"><button id="exportTxt" type="button">Plain text (.txt)</button><button id="exportDocx" class="primary" type="button">Word (.docx)</button></div>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>
