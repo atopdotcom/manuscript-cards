@@ -2,19 +2,35 @@
 importScripts('./release.js');
 const VERSION=globalThis.MANUSCRIPT_VERSION;
 const CACHE='manuscript-cards-release-'+VERSION;
+// The previous updater auto-activated releases and could not apply a waiting worker.
+// Allow a one-time automatic transition from those versions; subsequent releases wait.
+const MANUAL_UPDATES_FROM='20261222-1541';
 const ASSETS=['./index.html','./style.css','./release.js','./app.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 const indexURL=new URL('./index.html',self.registration.scope).href;
 const assetURLs=new Set(ASSETS.map(path=>new URL(path,self.registration.scope).href));
+function activeRelease(worker){
+ return new Promise(resolve=>{
+  if(!worker){resolve(null);return}
+  const channel=new MessageChannel();
+  const timer=setTimeout(()=>{channel.port1.close();resolve(null)},1500);
+  channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(e.data?.version||null)};
+  try{worker.postMessage({type:'GET_RELEASE'},[channel.port2])}catch{clearTimeout(timer);channel.port1.close();resolve(null)}
+ });
+}
+
 
 self.addEventListener('install',event=>{
  event.waitUntil((async()=>{
+  const previousKeys=await caches.keys();
   const cache=await caches.open(CACHE);
   // Cache a complete release before replacing the previous offline copy.
   await cache.addAll(ASSETS.map(path=>new Request(new URL(path,self.registration.scope),{cache:'reload'})));
   const release=await cache.match(new URL('./release.js',self.registration.scope));
   const source=await release.text();
   if(source.trim()!=="globalThis.MANUSCRIPT_VERSION = '"+VERSION+"';")throw new Error('Release changed during download.');
-  await self.skipWaiting();
+  const active=self.registration.active,activeVersion=await activeRelease(active);
+  const legacy=activeVersion?activeVersion<MANUAL_UPDATES_FROM:previousKeys.some(key=>key.startsWith('manuscript-cards-')&&key!==CACHE&&(!key.startsWith('manuscript-cards-release-')||key.slice('manuscript-cards-release-'.length)<MANUAL_UPDATES_FROM));
+  if(!active||legacy)await self.skipWaiting();
  })());
 });
 self.addEventListener('activate',event=>{
@@ -26,6 +42,7 @@ self.addEventListener('activate',event=>{
 });
 self.addEventListener('message',event=>{
  if(event.data?.type==='GET_RELEASE'&&event.ports[0])event.ports[0].postMessage({version:VERSION});
+ if(event.data?.type==='APPLY_UPDATE')event.waitUntil(self.skipWaiting());
 });
 self.addEventListener('fetch',event=>{
  const request=event.request;

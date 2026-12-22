@@ -349,13 +349,9 @@ render();
  label.textContent=version?'Version '+version:'Version unknown';
  const say=text=>{status.textContent=text};
  const support='serviceWorker'in navigator&&window.isSecureContext;
- if(!support){
-  say('Offline installation unavailable');
-  button.disabled=true;
-  return;
- }
+ if(!support){say('Offline installation unavailable');button.disabled=true;return}
  const sw=navigator.serviceWorker;
- let reg=null,checking=false,pending=false,reloading=false,watched=null,checkTimer=null,readyVersion=null;
+ let reg=null,checking=false,pending=null,requested=false,applying=false,reloading=false,watched=null,checkTimer=null,applyTimer=null,readyVersion=null;
  function workerRelease(worker){
   return new Promise(resolve=>{
    if(!worker){resolve(null);return}
@@ -365,25 +361,58 @@ render();
    try{worker.postMessage({type:'GET_RELEASE'},[channel.port2])}catch{clearTimeout(timeout);channel.port1.close();resolve(null)}
   });
  }
- function finishUpdate(){
-  if(!pending||reloading)return;
-  if(document.visibilityState==='hidden')return;
-  if(!lastSaveOK||!storageOK){say('Update ready. Back up unsaved writing first.');return}
-  if(restoreInProgress||drag||document.querySelector('dialog[open]')){say('Update ready. Finish editing to apply.');return}
-  reloading=true;
-  location.reload();
+ function paint(){
+  button.dataset.ready=pending?'true':'false';
+  button.textContent=applying?'Updating…':pending?'! Update available':checking?'Checking…':'Updates';
+  button.disabled=applying||(!pending&&checking);
+  button.title=pending?'Install the downloaded update':'Check now (updates are also checked automatically)';
  }
- async function inspectController(){
-  const controller=sw.controller;
+ function setPending(next){
+  pending=next;
+  paint();
+  if(pending&&!applying)say(pending.version?'Update ready: '+pending.version:'Update downloaded and ready');
+  if(pending&&requested)applyWhenSafe();
+ }
+ function applyWhenSafe(){
+  if(!requested||!pending||applying||reloading||document.visibilityState==='hidden')return;
+  if(!lastSaveOK||!storageOK){requested=false;say('Update ready. Back up unsaved writing first.');paint();return}
+  if(restoreInProgress||drag||document.querySelector('dialog[open]')){say('Update ready. Finish editing to apply.');return}
+  if(pending.active){
+   reloading=true;applying=true;paint();say('Applying update…');location.reload();return;
+  }
+  const worker=reg?.waiting;
+  if(!worker||worker!==pending.worker){void inspectUpdates();return}
+  applying=true;paint();say('Applying update…');
+  try{
+   worker.postMessage({type:'APPLY_UPDATE'});
+   clearTimeout(applyTimer);
+   applyTimer=setTimeout(()=>{
+    if(reloading)return;
+    applying=false;requested=false;paint();say('Update still pending. Try again.');void inspectUpdates();
+   },15000);
+  }catch{
+   applying=false;requested=false;paint();say('Could not apply update. Try again.');
+  }
+ }
+ async function inspectUpdates(){
+  const controller=sw.controller,waiting=reg?.waiting;
+  if(waiting&&controller){
+   const waitingVersion=await workerRelease(waiting);
+   if(reg?.waiting!==waiting||sw.controller!==controller)return false;
+   setPending({worker:waiting,version:waitingVersion,active:false});return true;
+  }
   const installedVersion=await workerRelease(controller);
-  if(installedVersion&&controller===sw.controller){
+  if(controller!==sw.controller||reg?.waiting!==waiting)return false;
+  if(installedVersion){
    readyVersion=installedVersion;
    if(installedVersion!==version){
-    pending=true;button.dataset.ready='true';button.textContent='Apply update';
-    say('Update ready: '+installedVersion);finishUpdate();
-    return true;
+    clearTimeout(applyTimer);applying=false;
+    setPending({worker:null,version:installedVersion,active:true});return true;
    }
-   if(!pending&&!checking&&!reg?.installing)say(navigator.onLine?'Available offline':'Offline · saved locally');
+   if(!applying){
+    setPending(null);
+    if(!checking&&!reg?.installing)say(navigator.onLine?'Up to date · available offline':'Offline · saved locally');
+   }
    return true;
   }
   return false;
@@ -391,55 +420,57 @@ render();
  function watchInstalling(){
   const worker=reg?.installing;
   if(!worker||worker===watched)return;
-  watched=worker;say('Downloading update…');
+  watched=worker;
+  if(!pending&&!applying)say('Downloading update…');
   worker.addEventListener('statechange',()=>{
-   if(worker.state==='installed'||worker.state==='activating')say('Preparing update…');
-   if(worker.state==='redundant'&&!pending){say('Download incomplete. Try again.')}
-   if(worker.state==='activated')void inspectController();
+   if(worker.state==='installed'||worker.state==='activated'||worker.state==='redundant'){
+    setTimeout(()=>void inspectUpdates(),0);
+   }
+   if(worker.state==='redundant'&&!pending&&!applying)say('Download incomplete. Will retry automatically.');
   });
  }
  async function checkUpdates(){
-  if(pending){finishUpdate();return}
-  if(checking)return;
-  if(!navigator.onLine){say(readyVersion===version?'Offline · saved locally':'Offline · cannot check');return}
-  if(!reg){say('Preparing offline access…');return}
+  if(checking||applying||reloading)return;
+  if(!reg){if(!pending)say('Preparing offline access…');return}
+  if(!navigator.onLine){await inspectUpdates();if(!pending)say(readyVersion===version?'Offline · saved locally':'Offline · cannot check');return}
   if(reg.installing){watchInstalling();return}
-  checking=true;button.disabled=true;say('Checking for updates…');
+  checking=true;paint();if(!pending)say('Checking for updates…');
   try{
    await reg.update();
    watchInstalling();
-   const ready=await inspectController();
+   const ready=await inspectUpdates();
    if(!pending&&!reg.installing)say(ready?'Up to date · available offline':'Preparing offline access…');
   }catch{
-   if(!pending)say(readyVersion===version?'Check failed · offline copy ready':'Check failed. Try again.');
-  }finally{checking=false;button.disabled=false}
+   if(!pending)say(readyVersion===version?'Check failed · offline copy ready':'Check failed. Will retry automatically.');
+  }finally{checking=false;paint()}
  }
  function scheduleCheck(){
   clearTimeout(checkTimer);
   if(document.visibilityState!=='hidden')checkTimer=setTimeout(()=>void checkUpdates(),500);
  }
- sw.addEventListener('controllerchange',()=>void inspectController());
+ sw.addEventListener('controllerchange',()=>{
+  clearTimeout(applyTimer);applying=false;paint();void inspectUpdates();
+ });
  window.addEventListener('online',scheduleCheck);
- window.addEventListener('offline',()=>{if(!pending)say(readyVersion===version?'Offline · saved locally':'Offline · cannot check')});
+ window.addEventListener('offline',()=>{if(!pending)say('Offline · saved locally')});
  window.addEventListener('focus',scheduleCheck);
- document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){finishUpdate();scheduleCheck()}});
- document.addEventListener('close',()=>setTimeout(finishUpdate,0),true);
- document.addEventListener('pointerup',()=>setTimeout(finishUpdate,0),true);
- document.addEventListener('pointercancel',()=>setTimeout(finishUpdate,0),true);
- button.addEventListener('click',()=>pending?finishUpdate():void checkUpdates());
- setInterval(()=>{
-  if(document.visibilityState==='visible'){
-   if(pending)finishUpdate();else void checkUpdates();
-  }
- },5*60*1000);
- // Poll only while an already-downloaded update is waiting for safe application.
- setInterval(()=>{if(pending)finishUpdate()},1000);
- say('Preparing offline access…');
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){applyWhenSafe();scheduleCheck()}});
+ document.addEventListener('close',()=>setTimeout(applyWhenSafe,0),true);
+ document.addEventListener('pointerup',()=>setTimeout(applyWhenSafe,0),true);
+ document.addEventListener('pointercancel',()=>setTimeout(applyWhenSafe,0),true);
+ button.addEventListener('click',()=>{
+  if(pending){requested=true;applyWhenSafe()}
+  else void checkUpdates();
+ });
+ // Automatic detection, also triggered immediately at launch, focus, and reconnect.
+ setInterval(()=>{if(document.visibilityState==='visible'&&navigator.onLine)void checkUpdates()},60*1000);
+ setInterval(()=>{if(requested)applyWhenSafe()},1000);
+ paint();say('Preparing offline access…');
  sw.register('./sw.js',{updateViaCache:'none'}).then(async registration=>{
   reg=registration;
   reg.addEventListener('updatefound',watchInstalling);
   watchInstalling();
-  await inspectController();
-  if(!pending&&!reg.installing)void checkUpdates();
+  await inspectUpdates();
+  if(!reg.installing)void checkUpdates();
  }).catch(()=>say('Offline download failed. Reopen when online.'));
 })();
