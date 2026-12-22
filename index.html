@@ -58,6 +58,15 @@
   </div>
   <div class="dialog-footer editor-footer"><button class="danger" id="deleteCard" type="button">Delete card</button><button class="primary close-dialog" type="button">Done</button></div>
 </dialog>
+<dialog id="importConflictDialog" aria-labelledby="importConflictTitle" aria-describedby="importConflictMessage">
+  <div class="dialog-head"><h2 id="importConflictTitle">Import options</h2></div>
+  <p id="importConflictMessage"></p>
+  <form method="dialog" class="dialog-footer">
+    <button value="cancel" autofocus>Cancel</button>
+    <button value="copy">Import as copy</button>
+    <button id="importConflictUpdate" value="update" class="primary">Update existing</button>
+  </form>
+</dialog>
 <dialog id="readerDialog" class="reader-dialog" aria-labelledby="readerHeading">
   <div class="dialog-head"><h2 id="readerHeading">Read All</h2><button class="icon-button close-dialog" aria-label="Close">×</button></div>
   <div class="reader-controls"><label class="completed"><input type="checkbox" id="readerTitles"> Include card titles</label></div>

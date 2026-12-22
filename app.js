@@ -3,17 +3,21 @@ const $=id=>document.getElementById(id);
 const STORE='manuscript-cards-v1';
 const COLORS={White:'#ffffff',Cream:'#f8edce',Sage:'#e1eedb',Blue:'#dfeaf5',Pink:'#f5e0e7',Lavender:'#eae3f6',Peach:'#f9e5d3',Gray:'#e5e9e7'};
 const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+const validId=id=>typeof id==='string'&&id.trim().length>0;
+function freshId(used){let id;do{id=uid()}while(used.has(id));used.add(id);return id}
+function newEntityId(){return freshId(new Set(state.folders.flatMap(f=>[f.id,...f.cards.map(c=>c.id)])))}
 const blank=()=>({version:1,active:null,folders:[]});
 let state=blank(),editingId=null,renaming=false,drag=null,storageOK=true,lastSaveOK=true,restoreInProgress=false;
 function normalize(raw){
  if(!raw||raw.version!==1||!Array.isArray(raw.folders))throw new Error('Unsupported backup format.');
- const used=new Set();const id=x=>{let v=typeof x==='string'&&x&&!used.has(x)?x:uid();used.add(v);return v};
+ const reserved=new Set(raw.folders.flatMap(f=>f&&Array.isArray(f.cards)?[f.id,...f.cards.map(c=>c?.id)]:[]).filter(validId));
+ const assigned=new Set();const id=x=>{const v=validId(x)&&!assigned.has(x)?x:freshId(reserved);assigned.add(v);return v};
  const str=x=>typeof x==='string'?x:'';
  const folders=raw.folders.map(f=>{if(!f||!Array.isArray(f.cards))throw new Error('Invalid folder.');return {id:id(f.id),name:str(f.name).trim()||'Untitled folder',cards:f.cards.map(c=>{if(!c||typeof c!=='object')throw new Error('Invalid card.');return {id:id(c.id),title:str(c.title),description:str(c.description),text:str(c.text),color:Object.hasOwn(COLORS,c.color)?c.color:'White',done:c.done===true}})}});
  return {version:1,active:folders.some(f=>f.id===raw.active)?raw.active:(folders[0]?.id||null),folders};
 }
 function warning(message){$('storageWarning').hidden=false;$('storageWarning').textContent=message}
-try{let raw=localStorage.getItem(STORE);if(raw)state=normalize(JSON.parse(raw))}catch(e){storageOK=false;lastSaveOK=false;warning('Stored data could not be loaded. Do not overwrite it. Restore a backup to continue.')}
+try{let raw=localStorage.getItem(STORE);if(raw){const parsed=JSON.parse(raw);state=normalize(parsed);const oldIds=parsed.folders.flatMap(f=>[f.id,...f.cards.map(c=>c.id)]);const newIds=state.folders.flatMap(f=>[f.id,...f.cards.map(c=>c.id)]);if(oldIds.some((id,i)=>id!==newIds[i]))localStorage.setItem(STORE,JSON.stringify(state))}}catch(e){storageOK=false;lastSaveOK=false;warning('Stored data could not be loaded. Do not overwrite it. Restore a backup to continue.')}
 function save(){
  if(!storageOK){lastSaveOK=false;$('saveStatus').textContent='Not saved';return;}
  try{localStorage.setItem(STORE,JSON.stringify(state));lastSaveOK=true;$('saveStatus').textContent='Saved on this device';$('storageWarning').hidden=true;}
@@ -51,9 +55,9 @@ function openFolderDialog(rename=false){
 }
 $('newFolder').onclick=$('emptyCreate').onclick=()=>openFolderDialog();
 $('renameFolder').onclick=()=>openFolderDialog(true);
-$('folderForm').onsubmit=e=>{e.preventDefault();const name=$('folderName').value.trim();if(!name)return;if(renaming&&folder())folder().name=name;else{const f={id:uid(),name,cards:[]};state.folders.push(f);state.active=f.id}save();$('folderDialog').close();render()};
+$('folderForm').onsubmit=e=>{e.preventDefault();const name=$('folderName').value.trim();if(!name)return;if(renaming&&folder())folder().name=name;else{const f={id:newEntityId(),name,cards:[]};state.folders.push(f);state.active=f.id}save();$('folderDialog').close();render()};
 $('deleteFolder').onclick=()=>{const f=folder();if(!f)return;if(!confirm('Delete "'+f.name+'" and all its cards? This cannot be undone.'))return;state.folders=state.folders.filter(x=>x!==f);state.active=state.folders[0]?.id||null;save();render()};
-function newCard(){const f=folder();if(!f)return;const c={id:uid(),title:'',description:'',text:'',color:'White',done:false};f.cards.push(c);save();render();openCard(c.id,true)}
+function newCard(){const f=folder();if(!f)return;const c={id:newEntityId(),title:'',description:'',text:'',color:'White',done:false};f.cards.push(c);save();render();openCard(c.id,true)}
 $('addCard').onclick=$('emptyAdd').onclick=newCard;
 function renderPalette(c){$('palette').replaceChildren();for(const [k,v] of Object.entries(COLORS)){const b=el('button');b.type='button';b.title=k;b.setAttribute('aria-label',k);b.setAttribute('aria-pressed',String(k===c.color));b.style.setProperty('--swatch',v);b.onclick=()=>{c.color=k;save();renderPalette(c)};$('palette').append(b)}}
 function editorInfo(){const c=current(),f=folder();if(!c||!f)return;$('editorWords').textContent=plur(countWords(c.text),'word');const i=f.cards.indexOf(c);$('moveEarlier').disabled=i===0;$('moveLater').disabled=i===f.cards.length-1}
@@ -111,58 +115,177 @@ function docx(f,titles,separators){
 $('exportTxt').onclick=()=>{const f=folder();download('\uFEFF'+joinedText(f,$('exportTitles').checked,$('exportSeparator')?.checked===true),'text/plain;charset=utf-8',safeName(f.name)+'.txt');$('exportDialog').close()};
 $('exportDocx').onclick=()=>{const f=folder();download(docx(f,$('exportTitles').checked,$('exportSeparator')?.checked===true),'application/vnd.openxmlformats-officedocument.wordprocessingml.document',safeName(f.name)+'.docx');$('exportDialog').close()};
 
-/* Additive, local-only imports; Restore remains a separate full replacement. */
-function importedCard(raw,newId){
+/* ID-aware, local-only imports. Update keeps local layout and progress; Copy creates new identities. */
+function readImportId(id){
+ if(id===undefined||id===null||id==='')return null;
+ if(!validId(id))throw new Error('Invalid ID.');
+ return id;
+}
+function parseImportedCard(raw){
  if(!raw||typeof raw!=='object'||Array.isArray(raw)||!['title','description','text'].some(k=>typeof raw[k]==='string'))throw new Error('Invalid card.');
- for(const k of ['title','description','text'])if(raw[k]!==undefined&&typeof raw[k]!=='string')throw new Error('Invalid card '+k+'.');
- const str=k=>raw[k]||'';
- return {id:newId(),title:str('title'),description:str('description'),text:str('text'),color:Object.hasOwn(COLORS,raw.color)?raw.color:'White',done:raw.done===true};
+ const c={id:readImportId(raw.id)};
+ for(const k of ['title','description','text']){
+  if(raw[k]!==undefined&&typeof raw[k]!=='string')throw new Error('Invalid card '+k+'.');
+  if(typeof raw[k]==='string')c[k]=raw[k];
+ }
+ if(Object.hasOwn(COLORS,raw.color))c.color=raw.color;
+ if(typeof raw.done==='boolean')c.done=raw.done;
+ return c;
 }
-function importIds(){
- const used=new Set(state.folders.flatMap(f=>[f.id,...f.cards.map(c=>c.id)]));
- return ()=>{let id;do{id=uid()}while(used.has(id));used.add(id);return id};
+function newImportedCard(raw,id){
+ return {id,title:raw.title??'',description:raw.description??'',text:raw.text??'',color:raw.color??'White',done:raw.done===true};
 }
-function oneImportedFolder(raw){
- if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid folder file.');
+function updateCardContent(old,raw){
+ // Missing fields are not edits. Local completion and presentation belong to the existing card.
+ return {...old,title:raw.title??old.title,description:raw.description??old.description,text:raw.text??old.text};
+}
+function importVersion(raw,kind){
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid '+kind+' file.');
  if(raw.version!==undefined&&raw.version!==1)throw new Error('Unsupported import format.');
+}
+function parseImportedFolder(raw){
+ importVersion(raw,'folder');
  let f=raw.folder||raw;
  if(Array.isArray(raw.folders)){if(raw.folders.length!==1)throw new Error('This file must contain exactly one folder.');f=raw.folders[0]}
  if(!f||typeof f.name!=='string'||!f.name.trim()||!Array.isArray(f.cards))throw new Error('Invalid folder.');
- const newId=importIds();
- let name=f.name.trim(),n=2;
- while(state.folders.some(item=>item.name===name)){name=f.name.trim()+' ('+n+')';n++}
- return {id:newId(),name,cards:f.cards.map(c=>importedCard(c,newId))};
+ const parsed={id:readImportId(f.id),name:f.name.trim(),cards:f.cards.map(parseImportedCard)};
+ const ids=[parsed.id,...parsed.cards.map(c=>c.id)].filter(Boolean);
+ if(new Set(ids).size!==ids.length)throw new Error('Duplicate IDs in this file. No data was changed.');
+ return parsed;
 }
-function oneImportedCard(raw){
- if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid card file.');
- if(raw.version!==undefined&&raw.version!==1)throw new Error('Unsupported import format.');
+function parseSingleCard(raw){
+ importVersion(raw,'card');
  let c=raw.card||raw;
  if(Array.isArray(raw.folders)){if(raw.folders.length!==1||!Array.isArray(raw.folders[0]?.cards)||raw.folders[0].cards.length!==1)throw new Error('This file must contain exactly one card.');c=raw.folders[0].cards[0]}
- return importedCard(c,importIds());
+ return parseImportedCard(c);
+}
+function entityIndex(s=state){
+ const index=new Map();
+ for(const f of s.folders){index.set(f.id,{kind:'folder',folder:f});for(const c of f.cards)index.set(c.id,{kind:'card',folder:f,card:c})}
+ return index;
+}
+function availableImportName(name){
+ let candidate=name,n=2;
+ while(state.folders.some(f=>f.name===candidate))candidate=name+' ('+(n++)+')';
+ return candidate;
+}
+function importIDAllocator(incomingIds=[]){
+ const used=new Set([...entityIndex().keys(),...incomingIds.filter(validId)]);
+ return ()=>freshId(used);
+}
+function folderPlan(f,mode){
+ const index=entityIndex(),createId=importIDAllocator([f.id,...f.cards.map(c=>c.id)]),copy=mode==='copy';
+ const existingFolder=!copy&&f.id?index.get(f.id):null;
+ if(existingFolder&&existingFolder.kind!=='folder')throw new Error('Folder ID conflicts with a card.');
+ const folderId=copy||!f.id?createId():f.id;
+ const updates=new Map(),added=[];
+ for(const c of f.cards){
+  const existing=!copy&&c.id?index.get(c.id):null;
+  if(existing){
+   if(existing.kind!=='card')throw new Error('Card ID conflicts with a folder.');
+   updates.set(c.id,c);
+  }else added.push(newImportedCard(c,copy||!c.id?createId():c.id));
+ }
+ // Match by ID throughout the workspace, including cards moved out of the original folder.
+ const folders=state.folders.map(old=>({...old,cards:old.cards.map(c=>updates.has(c.id)?updateCardContent(c,updates.get(c.id)):c)}));
+ if(existingFolder){const target=folders.find(old=>old.id===folderId);target.cards.push(...added)}
+ else folders.push({id:folderId,name:availableImportName(f.name),cards:added});
+ return {...state,active:folderId,folders};
+}
+function cardPlan(c,targetId,mode){
+ const target=state.folders.find(f=>f.id===targetId);
+ if(!target)throw new Error('Select a destination folder.');
+ const existing=mode!=='copy'&&c.id?entityIndex().get(c.id):null;
+ if(existing){
+  if(existing.kind!=='card')throw new Error('Card ID conflicts with a folder.');
+  return {...state,active:existing.folder.id,folders:state.folders.map(f=>f.id===existing.folder.id?{...f,cards:f.cards.map(old=>old.id===c.id?updateCardContent(old,c):old)}:f)};
+ }
+ const createId=importIDAllocator([c.id]),added=newImportedCard(c,mode==='copy'||!c.id?createId():c.id);
+ return {...state,folders:state.folders.map(f=>f.id===targetId?{...f,cards:[...f.cards,added]}:f)};
+}
+function legacyImportMatch(f){
+ // Version 20261222-1516 remapped every imported ID. Repair only an unambiguous,
+ // exact content match, never a name-only or fuzzy match.
+ const index=entityIndex();
+ if(!f.id||!f.cards.length||index.has(f.id)||f.cards.some(c=>!c.id||index.has(c.id)||typeof c.description!=='string'||typeof c.text!=='string'||(!c.description&&!c.text)))return null;
+ const matches=[];
+ for(const folder of state.folders.filter(old=>old.name===f.name)){
+  const map=new Map();let ok=true;
+  for(const incoming of f.cards){
+   const candidates=folder.cards.filter(old=>old.description===incoming.description&&old.text===incoming.text);
+   if(candidates.length!==1||map.has(candidates[0].id)){ok=false;break}
+   map.set(candidates[0].id,incoming);
+  }
+  if(ok)matches.push({folderId:folder.id,map});
+ }
+ return matches.length===1?matches[0]:null;
+}
+function legacyPlan(f,match){
+ // The user explicitly approved a one-time ID migration of an older import.
+ const folders=state.folders.map(old=>old.id===match.folderId?{...old,id:f.id,cards:old.cards.map(c=>match.map.has(c.id)?{...updateCardContent(c,match.map.get(c.id)),id:match.map.get(c.id).id}:c)}:old);
+ return {...state,active:f.id,folders};
+}
+function chooseImport(message,updateLabel='Update existing',allowUpdate=true){
+ const dialog=$('importConflictDialog');
+ if(!dialog||typeof dialog.showModal!=='function'){
+  // Compatibility with a stale HTML cache. Never infer permission to overwrite.
+  if(allowUpdate&&confirm(message+'\n\n'+updateLabel+'?'))return Promise.resolve('update');
+  return Promise.resolve(confirm('Import as copy with new IDs?')?'copy':'cancel');
+ }
+ $('importConflictMessage').textContent=message;
+ const update=$('importConflictUpdate');update.textContent=updateLabel;update.hidden=!allowUpdate;
+ dialog.returnValue='';
+ return new Promise(resolve=>{
+  dialog.addEventListener('close',()=>resolve(dialog.returnValue||'cancel'),{once:true});
+  dialog.showModal();
+ });
 }
 function commitImport(next){
  if(!storageOK||!lastSaveOK)throw new Error('Current writing is not saved. Make a Backup before importing.');
+ const ids=next.folders.flatMap(f=>[f.id,...f.cards.map(c=>c.id)]);
+ if(ids.some(id=>!validId(id))||new Set(ids).size!==ids.length)throw new Error('ID conflict. No data was changed.');
  const saved=localStorage.getItem(STORE);
  if(saved===null?state.folders.length!==0:JSON.stringify(normalize(JSON.parse(saved)))!==JSON.stringify(state))throw new Error('Saved data changed in another window. Reopen this app before importing.');
- // Persist first; a quota or permission error must not change the current state.
  localStorage.setItem(STORE,JSON.stringify(next));
  state=next;lastSaveOK=true;$('saveStatus').textContent='Saved on this device';$('storageWarning').hidden=true;render();
 }
 async function importFromFile(input,kind){
- const file=input.files[0];input.value='';if(!file)return;
+ const file=input.files[0];input.value='';if(!file||restoreInProgress)return;
  const targetId=state.active;
  restoreInProgress=true;
  try{
   const raw=JSON.parse(await file.text());
   if(kind==='folder'){
-   const f=oneImportedFolder(raw);
-   if(!confirm('Import "'+f.name+'" ('+plur(f.cards.length,'card')+') as a new folder? Existing folders will stay unchanged.'))return;
-   commitImport({...state,active:f.id,folders:[...state.folders,f]});
+   const f=parseImportedFolder(raw),index=entityIndex(),oldFolder=f.id?index.get(f.id):null;
+   const conflicts=f.cards.map(c=>c.id?index.get(c.id):null).filter(Boolean);
+   const typeConflict=oldFolder?.kind==='card'||conflicts.some(x=>x.kind==='folder');
+   if(typeConflict){
+    const choice=await chooseImport('An ID in this file belongs to a different kind of object. The existing objects cannot be updated by this file. You may import a copy with new IDs.','Update existing',false);
+    if(choice==='copy')commitImport(folderPlan(f,'copy'));
+   }else if(oldFolder||conflicts.length){
+    const elsewhere=oldFolder?conflicts.filter(x=>x.folder.id!==oldFolder.folder.id).length:conflicts.length;
+    const message='This file matches '+(oldFolder?'an existing folder and ':'')+plur(conflicts.length,'card')+' by ID. Update the specified title, description and text, and add '+plur(f.cards.length-conflicts.length,'new card')+'. Local folder name, card order, colors, and completion marks stay unchanged. No cards are deleted.'+(elsewhere?' '+plur(elsewhere,'matching card')+' will be updated in their current folder, not moved.':'');
+    const choice=await chooseImport(message);
+    if(choice==='update')commitImport(folderPlan(f,'update'));
+    else if(choice==='copy')commitImport(folderPlan(f,'copy'));
+   }else{
+    const legacy=legacyImportMatch(f);
+    if(legacy){
+     const choice=await chooseImport('A folder with this name and identical card contents was found, but it has different IDs. It may be an older import. Link it to the original IDs from this file once and update titles and text without changing order, colors or completion marks? No cards will be deleted.','Link and update');
+     if(choice==='update')commitImport(legacyPlan(f,legacy));
+     else if(choice==='copy')commitImport(folderPlan(f,'copy'));
+    }else if(confirm('Import "'+availableImportName(f.name)+'" ('+plur(f.cards.length,'card')+') as a new folder? Original IDs will be preserved. Existing folders will stay unchanged.'))commitImport(folderPlan(f,'update'));
+   }
   }else{
    const target=state.folders.find(f=>f.id===targetId);if(!target||state.active!==targetId)throw new Error('Select the destination folder and try again.');
-   const c=oneImportedCard(raw);
-   if(!confirm('Import "'+(c.title||'Untitled card')+'" into "'+target.name+'"? Existing cards will stay unchanged.'))return;
-   commitImport({...state,folders:state.folders.map(f=>f.id===targetId?{...f,cards:[...f.cards,c]}:f)});
+   const c=parseSingleCard(raw),existing=c.id?entityIndex().get(c.id):null;
+   if(existing){
+    const isCard=existing.kind==='card';
+    const message=isCard?'This ID matches "'+(existing.card.title||'Untitled card')+'" in "'+existing.folder.name+'". Update its title, description and text in place, keeping its order, color and completion mark, or import a new copy into "'+target.name+'"?':'This card ID belongs to an existing folder. Only a copy with a new ID can be imported.';
+    const choice=await chooseImport(message,'Update existing',isCard);
+    if(choice==='update'&&isCard)commitImport(cardPlan(c,targetId,'update'));
+    else if(choice==='copy')commitImport(cardPlan(c,targetId,'copy'));
+   }else if(confirm('Import "'+(c.title||'Untitled card')+'" into "'+target.name+'"? Existing cards will stay unchanged.'))commitImport(cardPlan(c,targetId,'update'));
   }
  }catch(e){alert('Could not import '+kind+'. '+e.message)}finally{restoreInProgress=false}
 }
