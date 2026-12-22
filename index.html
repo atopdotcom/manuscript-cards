@@ -18,6 +18,7 @@
 <main class="workspace">
   <aside class="sidebar">
     <div class="sidebar-heading"><h2>Folders</h2><button id="newFolder" class="primary small" type="button">+ New folder</button></div>
+    <button id="importFolder" class="small import-folder" type="button">Import folder</button><input id="importFolderFile" type="file" accept=".json,application/json" hidden>
     <nav id="folderList" aria-label="Folders"></nav>
     <p class="sidebar-note">Your writing stays on this device. Use Backup to keep a separate copy.</p>
   </aside>
@@ -31,7 +32,7 @@
     <div id="boardContent" hidden>
       <div class="board-header">
         <div><div class="title-row"><h2 id="folderTitle"></h2><button id="renameFolder" class="icon-button" title="Rename folder" aria-label="Rename folder">✎</button><button id="deleteFolder" class="icon-button danger" title="Delete folder" aria-label="Delete folder">×</button></div><div id="folderStats" class="muted"></div></div>
-        <div class="board-actions"><button id="readAll" type="button">Read All</button><button id="exportOpen" type="button">Export</button><button id="addCard" class="primary" type="button">+ New card</button></div>
+        <div class="board-actions"><button id="readAll" type="button">Read All</button><button id="exportOpen" type="button">Export</button><button id="importCard" type="button">Import card</button><input id="importCardFile" type="file" accept=".json,application/json" hidden><button id="addCard" class="primary" type="button">+ New card</button></div>
       </div>
       <div id="boardHint" class="board-hint" hidden>Drag cards by their handles to change the order. Tap a card to edit.</div>
       <div id="cardGrid" class="card-grid"></div>
@@ -51,7 +52,7 @@
   <div class="editor-body">
     <label for="cardTitle">Title</label><input id="cardTitle" autocomplete="off" placeholder="Card title">
     <label for="cardDescription">Description</label><textarea id="cardDescription" rows="3" placeholder="Brief summary"></textarea>
-    <label for="cardText">Text</label><textarea id="cardText" class="manuscript-input" rows="12" placeholder="Write here…"></textarea>
+    <details id="mainTextDetails" class="main-text-details"><summary>Text <span class="muted main-text-hint" id="mainTextHint">Show text</span></summary><label for="cardText" class="sr-only">Text</label><textarea id="cardText" class="manuscript-input" rows="12" placeholder="Write here…"></textarea></details>
     <div class="editor-tools"><div><div class="field-label">Color</div><div id="palette" class="palette" role="group" aria-label="Card color"></div></div><label class="completed"><input id="cardDone" type="checkbox"> Completed</label></div>
     <div class="move-tools"><button id="moveEarlier" type="button">Move earlier</button><button id="moveLater" type="button">Move later</button><span class="muted" id="editorWords"></span></div>
   </div>

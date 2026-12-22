@@ -57,8 +57,9 @@ function newCard(){const f=folder();if(!f)return;const c={id:uid(),title:'',desc
 $('addCard').onclick=$('emptyAdd').onclick=newCard;
 function renderPalette(c){$('palette').replaceChildren();for(const [k,v] of Object.entries(COLORS)){const b=el('button');b.type='button';b.title=k;b.setAttribute('aria-label',k);b.setAttribute('aria-pressed',String(k===c.color));b.style.setProperty('--swatch',v);b.onclick=()=>{c.color=k;save();renderPalette(c)};$('palette').append(b)}}
 function editorInfo(){const c=current(),f=folder();if(!c||!f)return;$('editorWords').textContent=plur(countWords(c.text),'word');const i=f.cards.indexOf(c);$('moveEarlier').disabled=i===0;$('moveLater').disabled=i===f.cards.length-1}
-function openCard(id,focusTitle=false){editingId=id;const c=current();if(!c)return;$('cardTitle').value=c.title;$('cardDescription').value=c.description;$('cardText').value=c.text;$('cardDone').checked=c.done;renderPalette(c);editorInfo();$('editorDialog').showModal();if(focusTitle)$('cardTitle').focus();else $('editorHeading').setAttribute('tabindex','-1'),$('editorHeading').focus()}
+function openCard(id,focusTitle=false){editingId=id;const c=current();if(!c)return;$('cardTitle').value=c.title;$('cardDescription').value=c.description;$('cardText').value=c.text;if($('mainTextDetails')){$('mainTextDetails').open=focusTitle;$('mainTextHint').textContent=focusTitle?'Hide text':'Show text'};$('cardDone').checked=c.done;renderPalette(c);editorInfo();$('editorDialog').showModal();if(focusTitle)$('cardTitle').focus();else $('editorHeading').setAttribute('tabindex','-1'),$('editorHeading').focus()}
 for(const [id,key] of [['cardTitle','title'],['cardDescription','description'],['cardText','text']])$(id).addEventListener('input',()=>{const c=current();if(c){c[key]=$(id).value;save();editorInfo()}});
+if($('mainTextDetails'))$('mainTextDetails').ontoggle=()=>{$('mainTextHint').textContent=$('mainTextDetails').open?'Hide text':'Show text'};
 $('cardDone').onchange=()=>{const c=current();if(c){c.done=$('cardDone').checked;save()}};
 function moveCard(offset){const c=current(),f=folder();if(!c||!f)return;const i=f.cards.indexOf(c),to=i+offset;if(to<0||to>=f.cards.length)return;f.cards.splice(i,1);f.cards.splice(to,0,c);save();editorInfo()}
 $('moveEarlier').onclick=()=>moveCard(-1);$('moveLater').onclick=()=>moveCard(1);
@@ -109,6 +110,67 @@ function docx(f,titles,separators){
 }
 $('exportTxt').onclick=()=>{const f=folder();download('\uFEFF'+joinedText(f,$('exportTitles').checked,$('exportSeparator')?.checked===true),'text/plain;charset=utf-8',safeName(f.name)+'.txt');$('exportDialog').close()};
 $('exportDocx').onclick=()=>{const f=folder();download(docx(f,$('exportTitles').checked,$('exportSeparator')?.checked===true),'application/vnd.openxmlformats-officedocument.wordprocessingml.document',safeName(f.name)+'.docx');$('exportDialog').close()};
+
+/* Additive, local-only imports; Restore remains a separate full replacement. */
+function importedCard(raw,newId){
+ if(!raw||typeof raw!=='object'||Array.isArray(raw)||!['title','description','text'].some(k=>typeof raw[k]==='string'))throw new Error('Invalid card.');
+ for(const k of ['title','description','text'])if(raw[k]!==undefined&&typeof raw[k]!=='string')throw new Error('Invalid card '+k+'.');
+ const str=k=>raw[k]||'';
+ return {id:newId(),title:str('title'),description:str('description'),text:str('text'),color:Object.hasOwn(COLORS,raw.color)?raw.color:'White',done:raw.done===true};
+}
+function importIds(){
+ const used=new Set(state.folders.flatMap(f=>[f.id,...f.cards.map(c=>c.id)]));
+ return ()=>{let id;do{id=uid()}while(used.has(id));used.add(id);return id};
+}
+function oneImportedFolder(raw){
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid folder file.');
+ if(raw.version!==undefined&&raw.version!==1)throw new Error('Unsupported import format.');
+ let f=raw.folder||raw;
+ if(Array.isArray(raw.folders)){if(raw.folders.length!==1)throw new Error('This file must contain exactly one folder.');f=raw.folders[0]}
+ if(!f||typeof f.name!=='string'||!f.name.trim()||!Array.isArray(f.cards))throw new Error('Invalid folder.');
+ const newId=importIds();
+ let name=f.name.trim(),n=2;
+ while(state.folders.some(item=>item.name===name)){name=f.name.trim()+' ('+n+')';n++}
+ return {id:newId(),name,cards:f.cards.map(c=>importedCard(c,newId))};
+}
+function oneImportedCard(raw){
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid card file.');
+ if(raw.version!==undefined&&raw.version!==1)throw new Error('Unsupported import format.');
+ let c=raw.card||raw;
+ if(Array.isArray(raw.folders)){if(raw.folders.length!==1||!Array.isArray(raw.folders[0]?.cards)||raw.folders[0].cards.length!==1)throw new Error('This file must contain exactly one card.');c=raw.folders[0].cards[0]}
+ return importedCard(c,importIds());
+}
+function commitImport(next){
+ if(!storageOK||!lastSaveOK)throw new Error('Current writing is not saved. Make a Backup before importing.');
+ const saved=localStorage.getItem(STORE);
+ if(saved===null?state.folders.length!==0:JSON.stringify(normalize(JSON.parse(saved)))!==JSON.stringify(state))throw new Error('Saved data changed in another window. Reopen this app before importing.');
+ // Persist first; a quota or permission error must not change the current state.
+ localStorage.setItem(STORE,JSON.stringify(next));
+ state=next;lastSaveOK=true;$('saveStatus').textContent='Saved on this device';$('storageWarning').hidden=true;render();
+}
+async function importFromFile(input,kind){
+ const file=input.files[0];input.value='';if(!file)return;
+ const targetId=state.active;
+ restoreInProgress=true;
+ try{
+  const raw=JSON.parse(await file.text());
+  if(kind==='folder'){
+   const f=oneImportedFolder(raw);
+   if(!confirm('Import "'+f.name+'" ('+plur(f.cards.length,'card')+') as a new folder? Existing folders will stay unchanged.'))return;
+   commitImport({...state,active:f.id,folders:[...state.folders,f]});
+  }else{
+   const target=state.folders.find(f=>f.id===targetId);if(!target||state.active!==targetId)throw new Error('Select the destination folder and try again.');
+   const c=oneImportedCard(raw);
+   if(!confirm('Import "'+(c.title||'Untitled card')+'" into "'+target.name+'"? Existing cards will stay unchanged.'))return;
+   commitImport({...state,folders:state.folders.map(f=>f.id===targetId?{...f,cards:[...f.cards,c]}:f)});
+  }
+ }catch(e){alert('Could not import '+kind+'. '+e.message)}finally{restoreInProgress=false}
+}
+if($('importFolder'))$('importFolder').onclick=()=>$('importFolderFile').click();
+if($('importCard'))$('importCard').onclick=()=>$('importCardFile').click();
+if($('importFolderFile'))$('importFolderFile').onchange=()=>importFromFile($('importFolderFile'),'folder');
+if($('importCardFile'))$('importCardFile').onchange=()=>importFromFile($('importCardFile'),'card');
+
 $('backupButton').onclick=()=>download(JSON.stringify(state,null,2),'application/json','manuscript-cards-backup-'+new Date().toISOString().slice(0,10)+'.json');
 $('restoreButton').onclick=()=>$('restoreFile').click();
 $('restoreFile').onchange=async()=>{const file=$('restoreFile').files[0];$('restoreFile').value='';if(!file)return;restoreInProgress=true;try{const data=normalize(JSON.parse(await file.text()));if(!confirm('Restore this backup? It will replace all folders and cards on this device.'))return;state=data;storageOK=true;save();render()}catch(e){alert('Could not restore backup. '+e.message)}finally{restoreInProgress=false}};

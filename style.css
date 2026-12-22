@@ -5,3 +5,6 @@
 
 .brand-title{min-width:0}.release-info{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;font-size:.73rem;color:#dce9df;line-height:1.3;margin-top:3px}.release-info span:empty{display:none}.release-info span+span:not(:empty){border-left:1px solid #ffffff40;padding-left:8px}#updateButton[data-ready="true"]{background:#e5eddd;color:#203c34;border-color:#e5eddd}
 @media(max-width:720px){.topactions{flex-basis:auto}.release-info{font-size:.7rem}.topbar .brand{flex-shrink:0}}
+
+/* Local imports and collapsible card text */
+.import-folder{margin:.55rem 0 .3rem;width:100%}.main-text-details{border:1px solid #cbd4cb;border-radius:8px;padding:0 10px;margin:2px 0 10px;min-width:0}.main-text-details summary{cursor:pointer;font-weight:600;padding:11px 4px;min-height:44px}.main-text-details summary:focus-visible{outline:3px solid #85ac99;outline-offset:2px;border-radius:4px}.main-text-hint{font-weight:400;margin-left:10px}.main-text-details textarea{display:block}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
