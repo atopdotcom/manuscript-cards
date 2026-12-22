@@ -51,6 +51,15 @@
   <div class="dialog-head"><h2 id="editorHeading">Edit card</h2><button class="icon-button close-dialog" aria-label="Close card">×</button></div>
   <div class="editor-body">
     <label for="cardTitle">Title</label><input id="cardTitle" autocomplete="off" placeholder="Card title">
+    <div class="field-label" id="ratingLabel">Rating</div>
+    <div id="cardRating" class="rating-picker" role="group" aria-labelledby="ratingLabel">
+      <button type="button" data-rating="1" aria-label="Rating 1 out of 5" aria-pressed="false">☆</button>
+      <button type="button" data-rating="2" aria-label="Rating 2 out of 5" aria-pressed="false">☆</button>
+      <button type="button" data-rating="3" aria-label="Rating 3 out of 5" aria-pressed="false">☆</button>
+      <button type="button" data-rating="4" aria-label="Rating 4 out of 5" aria-pressed="false">☆</button>
+      <button type="button" data-rating="5" aria-label="Rating 5 out of 5" aria-pressed="false">☆</button>
+      <button type="button" class="rating-clear" data-rating="0" aria-label="No rating" aria-pressed="true">None</button>
+    </div>
     <label for="cardDescription">Description</label><textarea id="cardDescription" rows="3" placeholder="Brief summary"></textarea>
     <details id="mainTextDetails" class="main-text-details"><summary>Text <span class="muted main-text-hint" id="mainTextHint">Show text</span></summary><label for="cardText" class="sr-only">Text</label><textarea id="cardText" class="manuscript-input" rows="12" placeholder="Write here…"></textarea></details>
     <div class="editor-tools"><div><div class="field-label">Color</div><div id="palette" class="palette" role="group" aria-label="Card color"></div></div><label class="completed"><input id="cardDone" type="checkbox"> Completed</label></div>

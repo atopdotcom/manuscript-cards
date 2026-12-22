@@ -29,6 +29,17 @@ const countWords=t=>t.trim()?t.trim().split(/\s+/u).length:0;
 const plur=(n,s)=>n+' '+s+(n===1?'':'s');
 function el(tag,cl,txt){const e=document.createElement(tag);if(cl)e.className=cl;if(txt!==undefined)e.textContent=txt;return e}
 function setFolder(id){state.active=id;save();render()}
+function splitTitleRating(title){
+ const label=title||'';
+ const before=label.match(/^([★☆]{5})(?:\s+|$)/u);
+ if(before)return {name:label.slice(before[0].length),rating:before[1]};
+ const after=label.match(/\s+([★☆]{5})$/u);
+ return after?{name:label.slice(0,after.index).trimEnd(),rating:after[1]}:{name:label,rating:''};
+}
+const ratingValue=rating=>[...rating].filter(ch=>ch==='★').length;
+const ratingStars=n=>n>0?'★'.repeat(n)+'☆'.repeat(5-n):'';
+const joinTitleRating=(name,rating)=>rating?rating+(name?' '+name:''):name;
+function displayTitle(title){const parts=splitTitleRating(title);return joinTitleRating(parts.name,parts.rating)}
 function render(){
  const f=folder();const list=$('folderList');list.replaceChildren();
  for(const item of state.folders){
@@ -43,7 +54,10 @@ function render(){
  const grid=$('cardGrid');grid.replaceChildren();
  for(const c of f.cards){
   const item=el('article','card');item.style.setProperty('--card-bg',COLORS[c.color]);item.dataset.id=c.id;item.tabIndex=0;item.setAttribute('aria-label',c.title||'Untitled card');
-  const head=el('div','card-head');head.append(el('h3','',c.title||'Untitled card'));
+  const head=el('div','card-head'),heading=el('div','card-heading'),parts=splitTitleRating(c.title);
+  if(parts.rating){const score=ratingValue(parts.rating),rating=el('span','card-rating',parts.rating);rating.title='Rating: '+score+' / 5';rating.setAttribute('aria-hidden','true');heading.append(rating);item.setAttribute('aria-label',(parts.name||'Untitled card')+', rating '+score+' out of 5')}
+  const name=el('h3','',parts.name||'Untitled card');name.title=parts.name;heading.append(name);
+  head.append(heading);
   const handle=el('button','drag-handle','⠿');handle.type='button';handle.setAttribute('aria-label','Drag to reorder card');handle.title='Drag to reorder';handle.tabIndex=-1;handle.onpointerdown=e=>startDrag(e,c.id);handle.onclick=e=>e.stopPropagation();head.append(handle);item.append(head);
   const desc=el('p','card-description',c.description||c.text||'No text yet');item.append(desc);
   const bottom=el('div','card-bottom'),label=el('label','completed'),check=el('input');check.type='checkbox';check.checked=c.done;check.setAttribute('aria-label','Completed');label.append(check,document.createTextNode('Done'));label.onclick=e=>e.stopPropagation();check.onchange=()=>{c.done=check.checked;save();render()};bottom.append(label,el('span','',plur(countWords(c.text),'word')));item.append(bottom);
@@ -61,8 +75,35 @@ function newCard(){const f=folder();if(!f)return;const c={id:newEntityId(),title
 $('addCard').onclick=$('emptyAdd').onclick=newCard;
 function renderPalette(c){$('palette').replaceChildren();for(const [k,v] of Object.entries(COLORS)){const b=el('button');b.type='button';b.title=k;b.setAttribute('aria-label',k);b.setAttribute('aria-pressed',String(k===c.color));b.style.setProperty('--swatch',v);b.onclick=()=>{c.color=k;save();renderPalette(c)};$('palette').append(b)}}
 function editorInfo(){const c=current(),f=folder();if(!c||!f)return;$('editorWords').textContent=plur(countWords(c.text),'word');const i=f.cards.indexOf(c);$('moveEarlier').disabled=i===0;$('moveLater').disabled=i===f.cards.length-1}
-function openCard(id,focusTitle=false){editingId=id;const c=current();if(!c)return;$('cardTitle').value=c.title;$('cardDescription').value=c.description;$('cardText').value=c.text;if($('mainTextDetails')){$('mainTextDetails').open=focusTitle;$('mainTextHint').textContent=focusTitle?'Hide text':'Show text'};$('cardDone').checked=c.done;renderPalette(c);editorInfo();$('editorDialog').showModal();if(focusTitle)$('cardTitle').focus();else $('editorHeading').setAttribute('tabindex','-1'),$('editorHeading').focus()}
-for(const [id,key] of [['cardTitle','title'],['cardDescription','description'],['cardText','text']])$(id).addEventListener('input',()=>{const c=current();if(c){c[key]=$(id).value;save();editorInfo()}});
+function openCard(id,focusTitle=false){editingId=id;const c=current();if(!c)return;$('cardTitle').value=$('cardRating')?splitTitleRating(c.title).name:c.title;renderRating(c);$('cardDescription').value=c.description;$('cardText').value=c.text;if($('mainTextDetails')){$('mainTextDetails').open=focusTitle;$('mainTextHint').textContent=focusTitle?'Hide text':'Show text'};$('cardDone').checked=c.done;renderPalette(c);editorInfo();$('editorDialog').showModal();if(focusTitle)$('cardTitle').focus();else $('editorHeading').setAttribute('tabindex','-1'),$('editorHeading').focus()}
+function renderRating(c){
+ const group=$('cardRating');if(!group)return;
+ const score=ratingValue(splitTitleRating(c.title).rating);
+ for(const b of group.querySelectorAll('button[data-rating]')){
+  const n=Number(b.dataset.rating);
+  b.setAttribute('aria-pressed',String(n===score));
+  b.classList.toggle('rating-filled',n>0&&n<=score);
+  if(n>0)b.textContent=n<=score?'★':'☆';
+ }
+}
+function setRating(n){
+ const c=current();if(!c||!Number.isInteger(n)||n<0||n>5)return;
+ c.title=joinTitleRating(splitTitleRating($('cardTitle').value).name,ratingStars(n));
+ save();renderRating(c);editorInfo();
+}
+if($('cardRating'))for(const b of $('cardRating').querySelectorAll('button[data-rating]'))b.onclick=()=>setRating(Number(b.dataset.rating));
+$('cardTitle').addEventListener('input',()=>{
+ const c=current();if(!c)return;
+ const value=$('cardTitle').value;
+ if($('cardRating')){
+  const parts=splitTitleRating(value),rating=parts.rating||splitTitleRating(c.title).rating;
+  c.title=joinTitleRating(parts.name,rating);
+  if(parts.rating)$('cardTitle').value=parts.name;
+  renderRating(c);
+ }else c.title=value;
+ save();editorInfo();
+});
+for(const [id,key] of [['cardDescription','description'],['cardText','text']])$(id).addEventListener('input',()=>{const c=current();if(c){c[key]=$(id).value;save();editorInfo()}});
 if($('mainTextDetails'))$('mainTextDetails').ontoggle=()=>{$('mainTextHint').textContent=$('mainTextDetails').open?'Hide text':'Show text'};
 $('cardDone').onchange=()=>{const c=current();if(c){c.done=$('cardDone').checked;save()}};
 function moveCard(offset){const c=current(),f=folder();if(!c||!f)return;const i=f.cards.indexOf(c),to=i+offset;if(to<0||to>=f.cards.length)return;f.cards.splice(i,1);f.cards.splice(to,0,c);save();editorInfo()}
@@ -80,7 +121,7 @@ function dragMove(e){if(!drag||e.pointerId!==drag.pointerId)return;if(!drag.move
 function cleanupDrag(){if(!drag)return;const d=drag;d.element.removeEventListener('pointermove',dragMove);d.element.removeEventListener('pointerup',dragEnd);d.element.removeEventListener('pointercancel',dragCancel);try{d.element.releasePointerCapture(d.pointerId)}catch{}drag=null;return d}
 function dragEnd(){const d=cleanupDrag();if(d?.moved){save();render()}}
 function dragCancel(){const d=cleanupDrag();if(!d)return;const f=folder();if(f){const map=new Map(f.cards.map(c=>[c.id,c]));f.cards=d.original.map(id=>map.get(id)).filter(Boolean)}render()}
-function joinedText(f,titles,separators=false){return f.cards.map(c=>titles?[c.title,c.text].filter(s=>s.length).join('\n'):c.text).join(separators?'\n\n────────────────────\n\n':'\n\n')}
+function joinedText(f,titles,separators=false){return f.cards.map(c=>titles?[displayTitle(c.title),c.text].filter(s=>s.length).join('\n'):c.text).join(separators?'\n\n────────────────────\n\n':'\n\n')}
 function renderReader(){$('readerContent').textContent=joinedText(folder(),$('readerTitles').checked)||'No text yet.'}
 $('readAll').onclick=()=>{renderReader();$('readerDialog').showModal()};$('readerTitles').onchange=renderReader;
 $('exportOpen').onclick=()=>{$('exportDialog').showModal()};
@@ -102,7 +143,7 @@ function wordDivider(){return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz
 function docx(f,titles,separators){
  const paragraphs=f.cards.map(c=>{
   const parts=[];
-  if(titles&&c.title.length)parts.push(wordText(c.title,true));
+  if(titles&&c.title.length)parts.push(wordText(displayTitle(c.title),true));
   if(c.text.length||!parts.length)parts.push(wordText(c.text));
   return parts.join('');
  }).join(separators?wordDivider():wordParagraph(''));
