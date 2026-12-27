@@ -14,7 +14,7 @@
 
 .rating-picker{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-bottom:10px}.rating-picker button{min-width:44px;min-height:44px;padding:.3rem .5rem;font-size:1.25rem;line-height:1.2;color:var(--green)}.rating-picker button.rating-filled{color:var(--green);background:#e5eddd;border-color:#b8c9b4}.rating-picker button.rating-clear{font-size:.9rem;min-width:60px}.rating-picker button.rating-clear[aria-pressed="true"]{background:#e5eddd;border-color:#b8c9b4}
 
-.section-row{display:block;width:100%;text-align:left;font-weight:700;margin:14px 0 4px;border:0;background:transparent;color:inherit;padding:7px 8px}.folder-row{padding-left:18px}.reminder-view{width:100%;margin:8px 0;display:flex;justify-content:space-between}.reminder-badge{color:#9a4431;font-size:12px;font-weight:700}.dates{font-size:12px;line-height:1.5}.editor-body details#reminderPanel{border:1px solid #d5ddd6;border-radius:10px;padding:12px;margin:12px 0}#reminderFields label{display:block;margin-top:10px}#reminderFields input:not([type=checkbox]),#reminderFields select{width:100%;padding:8px;border:1px solid #b9c8bd;border-radius:6px;font:inherit}#remindersList article{padding:12px 0;border-bottom:1px solid #d5ddd6}#remindersList article button{margin:5px 5px 0 0}#settingsDialog .dialog-footer{flex-wrap:wrap}#settingsDialog p{font-size:14px}#settingsDialog input{width:100%}#conflictActions[hidden]{display:none}
+.section-row{display:block;width:100%;text-align:left;font-weight:700;margin:14px 0 4px;border:0;background:transparent;color:inherit;padding:7px 8px}.folder-row{padding-left:18px}.reminder-view{width:100%;margin:8px 0;display:flex;justify-content:space-between}.reminder-badge{color:#596579;font-size:12px;font-weight:700}.dates{font-size:12px;line-height:1.5}.editor-body details#reminderPanel{border:1px solid #d5ddd6;border-radius:10px;padding:12px;margin:12px 0}#reminderFields label{display:block;margin-top:10px}#reminderFields input:not([type=checkbox]),#reminderFields select{width:100%;padding:8px;border:1px solid #b9c8bd;border-radius:6px;font:inherit}#remindersList article{padding:12px 0;border-bottom:1px solid #d5ddd6}#remindersList article button{margin:5px 5px 0 0}#settingsDialog .dialog-footer{flex-wrap:wrap}#settingsDialog p{font-size:14px}#settingsDialog input{width:100%}#conflictActions[hidden]{display:none}
 
 /* Approved universal dashboard: cool light surface, blue card/reminder panels,
    green completion panel, persistent navigation. Existing source fields unchanged. */
@@ -85,3 +85,6 @@ dialog{border-color:#c5cede;box-shadow:0 16px 60px #18294540}dialog::backdrop{ba
 /* Keep the completion area and action row in normal document flow. */
 .dashboard-editor .editor-footer{position:static;bottom:auto}
 @media(min-width:801px){.card-panel .manuscript-input{min-height:158px}.panel-content{padding-top:12px;padding-bottom:12px}.dashboard-columns .card-panel textarea{margin-bottom:10px}.dashboard-columns .card-panel .manuscript-input{margin-bottom:0}}
+
+/* Future reminders are neutral; due reminders are red. */
+.reminder-due{color:#b31f31;font-weight:700}

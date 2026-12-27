@@ -23,6 +23,7 @@ const url=process.env.CARD_EDITOR_TEST_URL||'http://127.0.0.1:8777/';
   await page.locator('#reminderUnit').selectOption('weekly');await page.locator('#reminderInterval').fill('2');await page.locator('#reminderInterval').blur();
   await page.locator('#reminderChat').check();
   assert.match(await page.locator('#reminderNext').innerText(),/2027/);
+  assert.equal(await page.locator('#activeCount').innerText(),'1');assert.equal(await page.locator('#activeCount.due-count').count(),0);
   assert.equal(await page.locator('#cardRating [aria-pressed=true]').getAttribute('data-rating'),'3');
   assert.notEqual(await page.locator('#cardId').innerText(),'');
   assert.ok(await page.locator('#allCards').isVisible());
@@ -46,8 +47,8 @@ const url=process.env.CARD_EDITOR_TEST_URL||'http://127.0.0.1:8777/';
   assert.equal(await page.locator('#cardTitle').inputValue(),'Check equipment');
   // Due badge and dismissal (synthetic date in the past).
   await page.locator('#reminderStart').fill('2020-01-01T09:00');
-  assert.equal(await page.locator('#activeCount').innerText(),'1');
-  await page.locator('#dismissReminder').click();assert.equal(await page.locator('#activeCount').innerText(),'0');
+  assert.equal(await page.locator('#activeCount').innerText(),'1');assert.equal(await page.locator('#activeCount.due-count').count(),1);
+  await page.locator('#dismissReminder').click();assert.equal(await page.locator('#activeCount').innerText(),'1');assert.equal(await page.locator('#activeCount.due-count').count(),0);
   await page.locator('#saveCloseCard').click();await page.locator('#editorDialog').waitFor({state:'hidden'});
   const download=page.waitForEvent('download');await page.locator('#backupButton').click();assert.match((await download).suggestedFilename(),/card-editor-backup/);
   await page.reload();await page.locator('#cardGrid .card').waitFor();await page.locator('#cardGrid .card').click();

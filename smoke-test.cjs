@@ -18,7 +18,7 @@ get('cardDone').checked=false;get('cardDone').onchange();
 assert.equal(testCard().closed,null);assert.equal(get('closedDate').textContent,'Not closed');assert.equal(testCard().created,created);assert.equal(get('completedCount').textContent,'0');
 get('reminderEnabled').checked=true;get('reminderStart').value='2020-01-01T09:00';get('reminderUnit').value='weekly';get('reminderInterval').value='2';get('reminderEnabled').onchange();
 assert.equal(testCard().reminder.interval,2);assert.equal(get('activeCount').textContent,'1');
-get('dismissReminder').onclick();assert.ok(testCard().reminder.dismissedThrough);assert.equal(get('activeCount').textContent,'0');assert.equal(testCard().closed,null);
+get('dismissReminder').onclick();assert.ok(testCard().reminder.dismissedThrough);assert.equal(get('activeCount').textContent,'1');assert.equal(testCard().closed,null);
 get('saveCloseCard').onclick();assert.equal(get('editorDialog').open,false);
 get('allCards').onclick();assert.equal(get('cardGrid').children.length,1);assert.equal(get('editorBrand').textContent,'Card Editor');
 get('completedCards').onclick();assert.equal(get('cardGrid').children.length,0);

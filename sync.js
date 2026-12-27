@@ -37,7 +37,7 @@ function merge(base,local,remote){
 function b64(s){const bytes=new TextEncoder().encode(s);let b='';for(let i=0;i<bytes.length;i+=8192)b+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(b)}
 const unb64=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,'')),x=>x.charCodeAt(0)));
 class GitHub {
- constructor(repo,token,fetcher=fetch){if(!/^[\w.-]+\/[\w.-]+$/.test(repo))throw Error('Use owner/repository');this.repo=repo;this.token=token;this.fetcher=fetcher;this.branch=null}
+ constructor(repo,token,fetcher=(...args)=>globalThis.fetch(...args)){if(!/^[\w.-]+\/[\w.-]+$/.test(repo))throw Error('Use owner/repository');this.repo=repo;this.token=token;this.fetcher=fetcher;this.branch=null}
  async req(path,method='GET',body){
   const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),20000);
   try{const r=await this.fetcher('https://api.github.com/repos/'+this.repo+path,{method,cache:'no-store',headers:{Authorization:'Bearer '+this.token,Accept:'application/vnd.github+json','Content-Type':'application/json','X-GitHub-Api-Version':'2022-11-28'},body:body?JSON.stringify(body):undefined,signal:ctl.signal});if(!r.ok)throw Error('GitHub '+r.status+' ('+method+')');return await r.json()}finally{clearTimeout(timer)}
