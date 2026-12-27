@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#203c34">
+<meta name="theme-color" content="#e9edf7">
 <title>Card Editor</title>
 <link rel="stylesheet" href="style.css">
 <link rel="manifest" href="manifest.webmanifest">
@@ -12,15 +12,20 @@
 <body>
 <header class="topbar">
   <div class="brand"><span class="brandmark" aria-hidden="true">▤</span><div class="brand-title"><h1 id="editorBrand">Card Editor</h1><div class="release-info"><span id="versionLabel"></span><span id="updateStatus" role="status" aria-live="polite"></span></div></div></div>
-  <div class="topactions"><button id="settingsOpen" class="small" type="button">Settings</button><span class="save-status" id="saveStatus" role="status">Saved locally / Pending sync</span><button id="updateButton" class="small" type="button" title="Updates are checked automatically">Updates</button><button id="installButton" class="small" type="button" style="background:#f5f8f4;color:#203c34;border-color:#f5f8f4">Install App</button><button id="backupButton" class="small" type="button">Backup</button><button id="restoreButton" class="small" type="button">Restore</button><input id="restoreFile" type="file" accept=".json,application/json" hidden></div>
+  <div class="topactions"><span class="save-status" id="saveStatus" role="status">Saved locally / Pending sync</span><button id="installButton" class="small" type="button">Install App</button><button id="backupButton" class="small" type="button">Backup</button><button id="restoreButton" class="small" type="button">Restore</button><input id="restoreFile" type="file" accept=".json,application/json" hidden></div>
 </header>
 <div id="storageWarning" class="warning" role="alert" hidden></div>
 <main class="workspace">
   <aside class="sidebar">
-    <div class="sidebar-heading"><h2>Folders</h2><button id="newFolder" class="primary small" type="button">+ New folder</button></div>
-    <button id="importFolder" class="small import-folder" type="button">Import folder</button><input id="importFolderFile" type="file" accept=".json,application/json" hidden>
-    <button id="activeReminders" class="small reminder-view" type="button">All Active Reminders <strong id="activeCount">0</strong></button><nav id="folderList" aria-label="Folders"></nav>
-    <p class="sidebar-note">Private GitHub storage is optional until connected. Local drafts are saved automatically.</p>
+    <nav class="quick-nav" aria-label="Card views">
+      <button id="allCards" class="nav-row" type="button"><span class="nav-icon" aria-hidden="true">▤</span>All Cards <strong id="allCount" class="count">0</strong></button>
+      <button id="activeReminders" class="nav-row" type="button"><span class="nav-icon reminder-icon" aria-hidden="true">♧</span>All Active Reminders <strong id="activeCount" class="count due-count">0</strong></button>
+      <button id="openCards" class="nav-row" type="button"><span class="nav-icon" aria-hidden="true">☐</span>Open <strong id="openCount" class="count">0</strong></button>
+      <button id="completedCards" class="nav-row" type="button"><span class="nav-icon" aria-hidden="true">☑</span>Completed <strong id="completedCount" class="count">0</strong></button>
+    </nav>
+    <nav id="folderList" aria-label="Folders"></nav>
+    <div class="folder-actions"><button id="newFolder" class="primary small" type="button">+ New folder</button><button id="importFolder" class="small" type="button">Import folder</button><input id="importFolderFile" type="file" accept=".json,application/json" hidden></div>
+    <div class="sidebar-footer"><button id="settingsOpen" class="nav-row" type="button"><span class="nav-icon" aria-hidden="true">⚙</span>Settings</button><button id="updateButton" class="nav-row" type="button" title="Updates are checked automatically">Updates</button></div>
   </aside>
   <section class="board">
     <div id="emptyState" class="empty">
@@ -36,21 +41,14 @@
       </div>
       <div id="boardHint" class="board-hint" hidden>Drag cards by their handles to change the order. Tap a card to edit.</div>
       <div id="cardGrid" class="card-grid"></div>
-      <div id="emptyCards" class="empty compact" hidden><h3>No cards yet</h3><p>Write your first fragment, scene or stanza.</p><button id="emptyAdd" class="primary">+ New card</button></div>
+      <div id="emptyCards" class="empty compact" hidden><h3>No cards yet</h3><p>Create a card in this folder.</p><button id="emptyAdd" class="primary">+ New card</button></div>
     </div>
-  </section>
-</main>
-<dialog id="folderDialog" aria-labelledby="folderDialogTitle">
-  <form id="folderForm">
-    <div class="dialog-head"><h2 id="folderDialogTitle">New folder</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div>
-    <label for="folderName">Folder name</label><input id="folderName" required maxlength="200" autocomplete="off" placeholder="e.g. My novel">
-    <div class="dialog-footer"><button type="button" class="close-dialog">Cancel</button><button type="submit" class="primary">Save</button></div>
-  </form>
-</dialog>
-<dialog id="editorDialog" class="editor-dialog" aria-labelledby="editorHeading">
-  <div class="dialog-head"><h2 id="editorHeading">Edit card</h2><button class="icon-button close-dialog" aria-label="Close card">×</button></div>
-  <div class="editor-body">
+<dialog id="editorDialog" class="editor-dialog dashboard-editor" aria-labelledby="editorHeading">
+  <div class="editor-context"><h2 id="editorHeading">Edit card</h2><span id="editingFolder" class="muted"></span></div>
+  <div class="editor-body dashboard-columns"><div class="dashboard-left"><section class="panel card-panel"><h3 class="panel-heading"><span aria-hidden="true" class="panel-icon">▤</span>Card</h3><div class="panel-content">
     <label for="cardTitle">Title</label><input id="cardTitle" autocomplete="off" placeholder="Card title">
+    <label for="cardDescription">Description</label><textarea id="cardDescription" rows="3" placeholder="Brief summary"></textarea>
+    <details id="mainTextDetails" class="main-text-details"><summary>Text <span class="muted main-text-hint" id="mainTextHint">Show text</span></summary><label for="cardText" class="sr-only">Text</label><textarea id="cardText" class="manuscript-input" rows="12" placeholder="Write here…"></textarea></details>
     <div class="field-label" id="ratingLabel">Rating</div>
     <div id="cardRating" class="rating-picker" role="group" aria-labelledby="ratingLabel">
       <button type="button" data-rating="1" aria-label="Rating 1 out of 5" aria-pressed="false">☆</button>
@@ -60,25 +58,33 @@
       <button type="button" data-rating="5" aria-label="Rating 5 out of 5" aria-pressed="false">☆</button>
       <button type="button" class="rating-clear" data-rating="0" aria-label="No rating" aria-pressed="true">None</button>
     </div>
-    <label for="cardDescription">Description</label><textarea id="cardDescription" rows="3" placeholder="Brief summary"></textarea>
-    <details id="mainTextDetails" class="main-text-details"><summary>Text <span class="muted main-text-hint" id="mainTextHint">Show text</span></summary><label for="cardText" class="sr-only">Text</label><textarea id="cardText" class="manuscript-input" rows="12" placeholder="Write here…"></textarea></details>
-    <div class="editor-tools"><div><div class="field-label">Color</div><div id="palette" class="palette" role="group" aria-label="Card color"></div></div><label class="completed"><input id="cardDone" type="checkbox"> Completed</label></div>
-    <p id="cardDates" class="muted dates"></p>
-    <details id="reminderPanel"><summary>Reminder</summary>
-      <label class="completed"><input id="reminderEnabled" type="checkbox"> Enable reminder</label>
-      <div id="reminderFields" hidden>
-        <label for="reminderStart">Date and time</label><input id="reminderStart" type="datetime-local">
+    <div class="editor-tools"><div><div class="field-label">Color</div><div id="palette" class="palette" role="group" aria-label="Card color"></div></div></div>
+    <div class="move-tools"><button id="moveEarlier" type="button">Move earlier</button><button id="moveLater" type="button">Move later</button><span class="muted" id="editorWords"></span></div>
+    </div></section>
+    <section class="panel completion-panel"><h3 class="panel-heading"><span class="completion-icon" aria-hidden="true">✓</span>Completion</h3><div class="panel-content"><label class="completed"><input id="cardDone" type="checkbox"> Completed</label><p class="muted">Closing a card sets its closure date. Reopening clears it.</p></div></section>
+    </div><div class="dashboard-right">
+    <section class="panel information-panel"><h3 class="panel-heading"><span class="panel-icon" aria-hidden="true">ⓘ</span>Card Information</h3><dl class="info-list"><div><dt>Card ID</dt><dd id="cardId"></dd></div><div><dt>Created</dt><dd id="createdDate"></dd></div><div><dt>Modified</dt><dd id="modifiedDate"></dd></div><div><dt>Closed</dt><dd id="closedDate"></dd></div></dl></section>
+    <section class="panel reminder-panel" id="reminderPanel"><div class="panel-heading"><h3><span class="panel-icon" aria-hidden="true">♧</span>Reminder</h3><label class="switch"><input id="reminderEnabled" type="checkbox" aria-label="Enable reminder"><span aria-hidden="true"></span></label></div><div class="panel-content">
+      <p id="reminderOff" class="muted">No reminder set.</p><div id="reminderFields" hidden>
+        <label for="reminderStart">Start date and time</label><input id="reminderStart" type="datetime-local">
         <p id="reminderZone" class="muted"></p>
         <label for="reminderUnit">Repeat</label><select id="reminderUnit"><option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>
-        <label for="reminderInterval">Every (selected calendar unit)</label><input id="reminderInterval" type="number" min="1" max="365" value="1">
-        <label class="completed"><input type="checkbox" id="reminderChat"> Notify via ChatGPT (requires automation access)</label>
-        <label class="completed"><input type="checkbox" id="reminderSystem"> System notification (app open)</label>
+        <label for="reminderInterval">Repeat interval</label><input id="reminderInterval" type="number" min="1" max="365" value="1">
+        <div class="remind-channels"><h4>Remind me</h4><p class="channel-in-app"><span aria-hidden="true">✓</span> In the app (badge &amp; list)</p><label class="completed"><input type="checkbox" id="reminderChat"> By ChatGPT (requires automation access)</label>
+        <label class="completed"><input type="checkbox" id="reminderSystem"> System notification (app open)</label></div>
         <p id="reminderNext" class="muted"></p><button type="button" id="dismissReminder">Dismiss reminder</button>
       </div>
-    </details>
-    <div class="move-tools"><button id="moveEarlier" type="button">Move earlier</button><button id="moveLater" type="button">Move later</button><span class="muted" id="editorWords"></span></div>
-  </div>
-  <div class="dialog-footer editor-footer"><button class="danger" id="deleteCard" type="button">Delete card</button><button id="saveCard" type="button">Save</button><button class="primary" id="saveCloseCard" type="button">Save and Close</button></div>
+    </div></section></div></div>
+  <div class="dialog-footer editor-footer"><button class="danger" id="deleteCard" type="button">Delete card</button><span class="footer-space"></span><button type="button" class="close-dialog">Close</button><button id="saveCard" type="button">Save</button><button class="primary" id="saveCloseCard" type="button">Save and Close</button></div>
+</dialog>
+  </section>
+</main>
+<dialog id="folderDialog" aria-labelledby="folderDialogTitle">
+  <form id="folderForm">
+    <div class="dialog-head"><h2 id="folderDialogTitle">New folder</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div>
+    <label for="folderName">Folder name</label><input id="folderName" required maxlength="200" autocomplete="off" placeholder="e.g. My novel">
+    <div class="dialog-footer"><button type="button" class="close-dialog">Cancel</button><button type="submit" class="primary">Save</button></div>
+  </form>
 </dialog>
 <dialog id="remindersDialog" aria-labelledby="remindersHeading">
   <div class="dialog-head"><h2 id="remindersHeading">All Active Reminders</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div>

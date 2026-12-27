@@ -27,3 +27,10 @@ Private GitHub data storage: dedicated private repository, initialized with READ
 System notifications require permission and are best effort while the app is open. ChatGPT reminder flag is stored but scheduled access requires explicit authorization to the private repository. No automation is silently enabled. The Launcher already recognizes the release.js marker and actual running version. See stage report for rollout and limitations.
 
 Tests: node --test model.test.cjs. No personal data or secrets in source. GitHub backup branch pre-card-editor-20261227 retains the old code.
+
+## Dashboard design candidate
+
+The Card Editor keeps the Projects and Reminders tree visible while editing a card. The desktop editor uses Card and Completion on the left, Card Information and Reminder on the right, and stacks the panels on smaller screens. The card ID, dates, counts and next occurrence are derived from existing data. All Cards, Open and Completed are aggregate views only; no cards are copied. All Active Reminders retains the scheduled list and due-only badge. Tags and Favorites remain outside the approved scope. Close keeps the automatically saved draft; it is not a discard action. Existing cards retain collapsed Text by default. Import, export, backup, rating, color and reordering remain available. No change to the data model, local storage key, or private synchronization provider.
+
+Run existing logic and mock DOM tests: `node --test model.test.cjs && node smoke-test.cjs`.
+For a real browser regression, start a local static server (e.g. `python -m http.server 8777`), install Playwright with its Chromium browser in a test environment, and run `node dashboard.test.cjs`. The test uses an isolated synthetic browser context, never the user's data. Real browser test and deploy are prerequisites for promoting this development candidate.
