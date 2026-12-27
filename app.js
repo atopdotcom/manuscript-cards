@@ -1,26 +1,30 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const STORE='manuscript-cards-v1';
+const STORE='card-editor-v2';
+const LEGACY_STORE='manuscript-cards-v1';
+const M=CardModel;
+let section='all',syncEngine=null,localRaw=null;
 const COLORS={White:'#ffffff',Cream:'#f8edce',Sage:'#e1eedb',Blue:'#dfeaf5',Pink:'#f5e0e7',Lavender:'#eae3f6',Peach:'#f9e5d3',Gray:'#e5e9e7'};
 const uid=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
 const validId=id=>typeof id==='string'&&id.trim().length>0;
 function freshId(used){let id;do{id=uid()}while(used.has(id));used.add(id);return id}
 function newEntityId(){return freshId(new Set(state.folders.flatMap(f=>[f.id,...f.cards.map(c=>c.id)])))}
-const blank=()=>({version:1,active:null,folders:[]});
+const blank=()=>({version:2,active:null,folders:[{id:'default-reminders',name:'My Reminders',section:'reminders',cards:[]}]});
 let state=blank(),editingId=null,renaming=false,drag=null,storageOK=true,lastSaveOK=true,restoreInProgress=false;
 function normalize(raw){
- if(!raw||raw.version!==1||!Array.isArray(raw.folders))throw new Error('Unsupported backup format.');
+ if(!raw||![1,2].includes(raw.version)||!Array.isArray(raw.folders))throw new Error('Unsupported backup format.');
  const reserved=new Set(raw.folders.flatMap(f=>f&&Array.isArray(f.cards)?[f.id,...f.cards.map(c=>c?.id)]:[]).filter(validId));
  const assigned=new Set();const id=x=>{const v=validId(x)&&!assigned.has(x)?x:freshId(reserved);assigned.add(v);return v};
  const str=x=>typeof x==='string'?x:'';
- const folders=raw.folders.map(f=>{if(!f||!Array.isArray(f.cards))throw new Error('Invalid folder.');return {id:id(f.id),name:str(f.name).trim()||'Untitled folder',cards:f.cards.map(c=>{if(!c||typeof c!=='object')throw new Error('Invalid card.');return {id:id(c.id),title:str(c.title),description:str(c.description),text:str(c.text),color:Object.hasOwn(COLORS,c.color)?c.color:'White',done:c.done===true}})}});
- return {version:1,active:folders.some(f=>f.id===raw.active)?raw.active:(folders[0]?.id||null),folders};
+ const folders=raw.folders.map(f=>{if(!f||!Array.isArray(f.cards))throw new Error('Invalid folder.');return {id:id(f.id),name:str(f.name).trim()||'Untitled folder',section:f.section==='reminders'?'reminders':'projects',cards:f.cards.map(c=>{if(!c||typeof c!=='object')throw new Error('Invalid card.');return M.card({...c,id:id(c.id),color:Object.hasOwn(COLORS,c.color)?c.color:'White'})})}});
+ if(!folders.some(f=>f.section==='reminders'))folders.push({id:reserved.has('default-reminders')?freshId(reserved):'default-reminders',name:'My Reminders',section:'reminders',cards:[]});
+ return {version:2,active:folders.some(f=>f.id===raw.active)?raw.active:null,folders};
 }
 function warning(message){$('storageWarning').hidden=false;$('storageWarning').textContent=message}
-try{let raw=localStorage.getItem(STORE);if(raw){const parsed=JSON.parse(raw);state=normalize(parsed);const oldIds=parsed.folders.flatMap(f=>[f.id,...f.cards.map(c=>c.id)]);const newIds=state.folders.flatMap(f=>[f.id,...f.cards.map(c=>c.id)]);if(oldIds.some((id,i)=>id!==newIds[i]))localStorage.setItem(STORE,JSON.stringify(state))}}catch(e){storageOK=false;lastSaveOK=false;warning('Stored data could not be loaded. Do not overwrite it. Restore a backup to continue.')}
+try{localRaw=localStorage.getItem(STORE);const raw=localRaw||localStorage.getItem(LEGACY_STORE);if(raw)state=normalize(JSON.parse(raw));section=state.folders.find(f=>f.id===state.active)?.section||'all';if(!localRaw){localStorage.setItem(STORE,JSON.stringify(state));localRaw=localStorage.getItem(STORE)}}catch(e){storageOK=false;lastSaveOK=false;warning('Stored data could not be loaded. Do not overwrite it. Restore a backup to continue.')}
 function save(){
  if(!storageOK){lastSaveOK=false;$('saveStatus').textContent='Not saved';return;}
- try{localStorage.setItem(STORE,JSON.stringify(state));lastSaveOK=true;$('saveStatus').textContent='Saved on this device';$('storageWarning').hidden=true;}
+ try{if(localStorage.getItem(STORE)!==localRaw)throw new Error('Another window changed the saved data. Back up your draft and reopen.');localStorage.setItem(STORE,JSON.stringify(state));localRaw=localStorage.getItem(STORE);lastSaveOK=true;$('saveStatus').textContent='Saved locally / Pending sync';$('storageWarning').hidden=true;syncEngine?.schedule();}
  catch(e){lastSaveOK=false;$('saveStatus').textContent='Not saved';warning('This device could not save your changes. Download a Backup now to protect your writing.')}
 }
 const folder=()=>state.folders.find(f=>f.id===state.active);
@@ -28,7 +32,8 @@ const current=()=>folder()?.cards.find(c=>c.id===editingId);
 const countWords=t=>t.trim()?t.trim().split(/\s+/u).length:0;
 const plur=(n,s)=>n+' '+s+(n===1?'':'s');
 function el(tag,cl,txt){const e=document.createElement(tag);if(cl)e.className=cl;if(txt!==undefined)e.textContent=txt;return e}
-function setFolder(id){state.active=id;save();render()}
+function setFolder(id){state.active=id;section=folder()?.section||section;save();render()}
+function setSection(value){section=value;state.active=null;save();render()}
 function splitTitleRating(title){
  const label=title||'';
  const before=label.match(/^([★☆]{5})(?:\s+|$)/u);
@@ -39,28 +44,29 @@ function splitTitleRating(title){
 const ratingValue=rating=>[...rating].filter(ch=>ch==='★').length;
 const ratingStars=n=>n>0?'★'.repeat(n)+'☆'.repeat(5-n):'';
 const joinTitleRating=(name,rating)=>rating?rating+(name?' '+name:''):name;
-function displayTitle(title){const parts=splitTitleRating(title);return joinTitleRating(parts.name,parts.rating)}
+function displayTitle(c){return M.title(c)}
 function render(){
  const f=folder();const list=$('folderList');list.replaceChildren();
- for(const item of state.folders){
+ for(const group of ['projects','reminders']){const root=el('button','section-row',group==='projects'?'Projects':'Reminders');root.onclick=()=>setSection(group);list.append(root);for(const item of state.folders.filter(x=>x.section===group)){
   const b=el('button','folder-row'+(item.id===state.active?' active':''));b.type='button';b.dataset.id=item.id;b.setAttribute('aria-current',item.id===state.active?'true':'false');b.append(el('span','folder-icon'),el('span','folder-name',item.name),el('span','folder-count',String(item.cards.length)));b.onclick=()=>setFolder(item.id);list.append(b);
- }
+ }}
+ const due=M.active(state);$('activeCount').textContent=String(due.length);$('editorBrand').textContent=M.editorTitle(section,f);document.title=$('editorBrand').textContent;
  $('emptyState').hidden=!!f;$('boardContent').hidden=!f;
- if(!f)return;
+ if(!f){$('emptyTitle').textContent=section==='all'?'Card Editor':section==='projects'?'Projects':'Reminders';$('emptyDescription').textContent='Choose a folder or create a new one.';return;}
  $('folderTitle').textContent=f.name;
- const done=f.cards.filter(c=>c.done).length;const words=f.cards.reduce((s,c)=>s+countWords(c.text),0);
+ const done=f.cards.filter(c=>M.done(c)).length;const words=f.cards.reduce((s,c)=>s+countWords(c.text),0);
  $('folderStats').textContent=plur(f.cards.length,'card')+' · '+done+' completed · '+plur(words,'word');
  $('boardHint').hidden=f.cards.length===0;$('emptyCards').hidden=f.cards.length!==0;$('readAll').disabled=$('exportOpen').disabled=f.cards.length===0;
  const grid=$('cardGrid');grid.replaceChildren();
  for(const c of f.cards){
   const item=el('article','card');item.style.setProperty('--card-bg',COLORS[c.color]);item.dataset.id=c.id;item.tabIndex=0;item.setAttribute('aria-label',c.title||'Untitled card');
-  const head=el('div','card-head'),heading=el('div','card-heading'),parts=splitTitleRating(c.title);
+  const head=el('div','card-head'),heading=el('div','card-heading'),parts={name:c.title,rating:ratingStars(c.rating)};
   if(parts.rating){const score=ratingValue(parts.rating),rating=el('span','card-rating',parts.rating);rating.title='Rating: '+score+' / 5';rating.setAttribute('aria-hidden','true');heading.append(rating);item.setAttribute('aria-label',(parts.name||'Untitled card')+', rating '+score+' out of 5')}
   const name=el('h3','',parts.name||'Untitled card');name.title=parts.name;heading.append(name);
   head.append(heading);
   const handle=el('button','drag-handle','⠿');handle.type='button';handle.setAttribute('aria-label','Drag to reorder card');handle.title='Drag to reorder';handle.tabIndex=-1;handle.onpointerdown=e=>startDrag(e,c.id);handle.onclick=e=>e.stopPropagation();head.append(handle);item.append(head);
   const desc=el('p','card-description',c.description||c.text||'No text yet');item.append(desc);
-  const bottom=el('div','card-bottom'),label=el('label','completed'),check=el('input');check.type='checkbox';check.checked=c.done;check.setAttribute('aria-label','Completed');label.append(check,document.createTextNode('Done'));label.onclick=e=>e.stopPropagation();check.onchange=()=>{c.done=check.checked;save();render()};bottom.append(label,el('span','',plur(countWords(c.text),'word')));item.append(bottom);
+  const bottom=el('div','card-bottom'),label=el('label','completed'),check=el('input');check.type='checkbox';check.checked=M.done(c);check.setAttribute('aria-label','Completed');label.append(check,document.createTextNode('Done'));label.onclick=e=>e.stopPropagation();check.onchange=()=>{M.complete(c,check.checked);save();render()};bottom.append(label,el('span','',plur(countWords(c.text),'word')));const due=M.next(c);if(due){const badge=el('span','reminder-badge',Date.parse(due)<=Date.now()?'Due':'Reminder');badge.title=new Date(due).toLocaleString();bottom.append(badge)}item.append(bottom);
   item.onclick=()=>openCard(c.id);item.onkeydown=e=>{if(e.target===item&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openCard(c.id)}};grid.append(item);
  }
 }
@@ -69,16 +75,16 @@ function openFolderDialog(rename=false){
 }
 $('newFolder').onclick=$('emptyCreate').onclick=()=>openFolderDialog();
 $('renameFolder').onclick=()=>openFolderDialog(true);
-$('folderForm').onsubmit=e=>{e.preventDefault();const name=$('folderName').value.trim();if(!name)return;if(renaming&&folder())folder().name=name;else{const f={id:newEntityId(),name,cards:[]};state.folders.push(f);state.active=f.id}save();$('folderDialog').close();render()};
-$('deleteFolder').onclick=()=>{const f=folder();if(!f)return;if(!confirm('Delete "'+f.name+'" and all its cards? This cannot be undone.'))return;state.folders=state.folders.filter(x=>x!==f);state.active=state.folders[0]?.id||null;save();render()};
-function newCard(){const f=folder();if(!f)return;const c={id:newEntityId(),title:'',description:'',text:'',color:'White',done:false};f.cards.push(c);save();render();openCard(c.id,true)}
+$('folderForm').onsubmit=e=>{e.preventDefault();const name=$('folderName').value.trim();if(!name)return;if(renaming&&folder())folder().name=name;else{const f={id:newEntityId(),name,section:section==='reminders'?'reminders':'projects',cards:[]};state.folders.push(f);state.active=f.id}save();$('folderDialog').close();render()};
+$('deleteFolder').onclick=()=>{const f=folder();if(!f)return;if(f.section==='reminders'&&state.folders.filter(x=>x.section==='reminders').length===1){alert('Keep at least one Reminders folder.');return}if(!confirm('Delete "'+f.name+'" and all its cards? This cannot be undone.'))return;state.folders=state.folders.filter(x=>x!==f);state.active=null;save();render()};
+function newCard(){const f=folder();if(!f)return;const c=M.card({id:newEntityId(),title:'',description:'',text:'',color:'White'});f.cards.push(c);save();render();openCard(c.id,true)}
 $('addCard').onclick=$('emptyAdd').onclick=newCard;
-function renderPalette(c){$('palette').replaceChildren();for(const [k,v] of Object.entries(COLORS)){const b=el('button');b.type='button';b.title=k;b.setAttribute('aria-label',k);b.setAttribute('aria-pressed',String(k===c.color));b.style.setProperty('--swatch',v);b.onclick=()=>{c.color=k;save();renderPalette(c)};$('palette').append(b)}}
-function editorInfo(){const c=current(),f=folder();if(!c||!f)return;$('editorWords').textContent=plur(countWords(c.text),'word');const i=f.cards.indexOf(c);$('moveEarlier').disabled=i===0;$('moveLater').disabled=i===f.cards.length-1}
-function openCard(id,focusTitle=false){editingId=id;const c=current();if(!c)return;$('cardTitle').value=$('cardRating')?splitTitleRating(c.title).name:c.title;renderRating(c);$('cardDescription').value=c.description;$('cardText').value=c.text;if($('mainTextDetails')){$('mainTextDetails').open=focusTitle;$('mainTextHint').textContent=focusTitle?'Hide text':'Show text'};$('cardDone').checked=c.done;renderPalette(c);editorInfo();$('editorDialog').showModal();if(focusTitle)$('cardTitle').focus();else $('editorHeading').setAttribute('tabindex','-1'),$('editorHeading').focus()}
+function renderPalette(c){$('palette').replaceChildren();for(const [k,v] of Object.entries(COLORS)){const b=el('button');b.type='button';b.title=k;b.setAttribute('aria-label',k);b.setAttribute('aria-pressed',String(k===c.color));b.style.setProperty('--swatch',v);b.onclick=()=>{M.patch(c,{color:k});save();renderPalette(c)};$('palette').append(b)}}
+function editorInfo(){const c=current(),f=folder();if(!c||!f)return;$('cardDates').textContent='Created: '+new Date(c.created).toLocaleString()+' · Modified: '+new Date(c.modified).toLocaleString()+' · Closed: '+(c.closed?new Date(c.closed).toLocaleString():'—');$('editorWords').textContent=plur(countWords(c.text),'word');const i=f.cards.indexOf(c);$('moveEarlier').disabled=i===0;$('moveLater').disabled=i===f.cards.length-1}
+function openCard(id,focusTitle=false){editingId=id;const c=current();if(!c)return;$('cardTitle').value=c.title;renderRating(c);$('cardDescription').value=c.description;$('cardText').value=c.text;if($('mainTextDetails')){$('mainTextDetails').open=focusTitle;$('mainTextHint').textContent=focusTitle?'Hide text':'Show text'};$('cardDone').checked=M.done(c);renderPalette(c);editorInfo();renderReminder(c);$('editorDialog').showModal();if(focusTitle)$('cardTitle').focus();else $('editorHeading').setAttribute('tabindex','-1'),$('editorHeading').focus()}
 function renderRating(c){
  const group=$('cardRating');if(!group)return;
- const score=ratingValue(splitTitleRating(c.title).rating);
+ const score=c.rating;
  for(const b of group.querySelectorAll('button[data-rating]')){
   const n=Number(b.dataset.rating);
   b.setAttribute('aria-pressed',String(n===score));
@@ -88,24 +94,20 @@ function renderRating(c){
 }
 function setRating(n){
  const c=current();if(!c||!Number.isInteger(n)||n<0||n>5)return;
- c.title=joinTitleRating(splitTitleRating($('cardTitle').value).name,ratingStars(n));
+ M.patch(c,{title:$('cardTitle').value,rating:n});
  save();renderRating(c);editorInfo();
 }
 if($('cardRating'))for(const b of $('cardRating').querySelectorAll('button[data-rating]'))b.onclick=()=>setRating(Number(b.dataset.rating));
 $('cardTitle').addEventListener('input',()=>{
  const c=current();if(!c)return;
- const value=$('cardTitle').value;
- if($('cardRating')){
-  const parts=splitTitleRating(value),rating=parts.rating||splitTitleRating(c.title).rating;
-  c.title=joinTitleRating(parts.name,rating);
-  if(parts.rating)$('cardTitle').value=parts.name;
-  renderRating(c);
- }else c.title=value;
+ const parts=M.ratingParts($('cardTitle').value);
+ M.patch(c,{title:parts.title,rating:parts.rating||c.rating});
+ if(parts.rating)$('cardTitle').value=parts.title;renderRating(c);
  save();editorInfo();
 });
-for(const [id,key] of [['cardDescription','description'],['cardText','text']])$(id).addEventListener('input',()=>{const c=current();if(c){c[key]=$(id).value;save();editorInfo()}});
+for(const [id,key] of [['cardDescription','description'],['cardText','text']])$(id).addEventListener('input',()=>{const c=current();if(c){M.patch(c,{[key]:$(id).value});save();editorInfo()}});
 if($('mainTextDetails'))$('mainTextDetails').ontoggle=()=>{$('mainTextHint').textContent=$('mainTextDetails').open?'Hide text':'Show text'};
-$('cardDone').onchange=()=>{const c=current();if(c){c.done=$('cardDone').checked;save()}};
+$('cardDone').onchange=()=>{const c=current();if(c){M.complete(c,$('cardDone').checked);save();renderReminder(c)}};
 function moveCard(offset){const c=current(),f=folder();if(!c||!f)return;const i=f.cards.indexOf(c),to=i+offset;if(to<0||to>=f.cards.length)return;f.cards.splice(i,1);f.cards.splice(to,0,c);save();editorInfo()}
 $('moveEarlier').onclick=()=>moveCard(-1);$('moveLater').onclick=()=>moveCard(1);
 $('deleteCard').onclick=()=>{const c=current();if(!c||!confirm('Delete this card? This cannot be undone.'))return;folder().cards=folder().cards.filter(x=>x!==c);save();$('editorDialog').close()};
@@ -121,7 +123,7 @@ function dragMove(e){if(!drag||e.pointerId!==drag.pointerId)return;if(!drag.move
 function cleanupDrag(){if(!drag)return;const d=drag;d.element.removeEventListener('pointermove',dragMove);d.element.removeEventListener('pointerup',dragEnd);d.element.removeEventListener('pointercancel',dragCancel);try{d.element.releasePointerCapture(d.pointerId)}catch{}drag=null;return d}
 function dragEnd(){const d=cleanupDrag();if(d?.moved){save();render()}}
 function dragCancel(){const d=cleanupDrag();if(!d)return;const f=folder();if(f){const map=new Map(f.cards.map(c=>[c.id,c]));f.cards=d.original.map(id=>map.get(id)).filter(Boolean)}render()}
-function joinedText(f,titles,separators=false){return f.cards.map(c=>titles?[displayTitle(c.title),c.text].filter(s=>s.length).join('\n'):c.text).join(separators?'\n\n────────────────────\n\n':'\n\n')}
+function joinedText(f,titles,separators=false){return f.cards.map(c=>titles?[displayTitle(c),c.text].filter(s=>s.length).join('\n'):c.text).join(separators?'\n\n────────────────────\n\n':'\n\n')}
 function renderReader(){$('readerContent').textContent=joinedText(folder(),$('readerTitles').checked)||'No text yet.'}
 $('readAll').onclick=()=>{renderReader();$('readerDialog').showModal()};$('readerTitles').onchange=renderReader;
 $('exportOpen').onclick=()=>{$('exportDialog').showModal()};
@@ -143,7 +145,7 @@ function wordDivider(){return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz
 function docx(f,titles,separators){
  const paragraphs=f.cards.map(c=>{
   const parts=[];
-  if(titles&&c.title.length)parts.push(wordText(displayTitle(c.title),true));
+  if(titles&&c.title.length)parts.push(wordText(displayTitle(c),true));
   if(c.text.length||!parts.length)parts.push(wordText(c.text));
   return parts.join('');
  }).join(separators?wordDivider():wordParagraph(''));
@@ -170,26 +172,26 @@ function parseImportedCard(raw){
   if(typeof raw[k]==='string')c[k]=raw[k];
  }
  if(Object.hasOwn(COLORS,raw.color))c.color=raw.color;
- if(typeof raw.done==='boolean')c.done=raw.done;
+ for(const k of ['rating','created','modified','closed','reminder','done'])if(raw[k]!==undefined)c[k]=raw[k];
  return c;
 }
 function newImportedCard(raw,id){
- return {id,title:raw.title??'',description:raw.description??'',text:raw.text??'',color:raw.color??'White',done:raw.done===true};
+ return M.card({...raw,id});
 }
 function updateCardContent(old,raw){
  // Missing fields are not edits. Local completion and presentation belong to the existing card.
- return {...old,title:raw.title??old.title,description:raw.description??old.description,text:raw.text??old.text};
+ const c={...old};const p=raw.title===undefined?null:M.ratingParts(raw.title);M.patch(c,{title:p?.title??old.title,description:raw.description??old.description,text:raw.text??old.text,rating:raw.rating!==undefined?M.rating(raw.rating):p?.rating||old.rating});return c;
 }
 function importVersion(raw,kind){
  if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid '+kind+' file.');
- if(raw.version!==undefined&&raw.version!==1)throw new Error('Unsupported import format.');
+ if(raw.version!==undefined&&![1,2].includes(raw.version))throw new Error('Unsupported import format.');
 }
 function parseImportedFolder(raw){
  importVersion(raw,'folder');
  let f=raw.folder||raw;
  if(Array.isArray(raw.folders)){if(raw.folders.length!==1)throw new Error('This file must contain exactly one folder.');f=raw.folders[0]}
  if(!f||typeof f.name!=='string'||!f.name.trim()||!Array.isArray(f.cards))throw new Error('Invalid folder.');
- const parsed={id:readImportId(f.id),name:f.name.trim(),cards:f.cards.map(parseImportedCard)};
+ const parsed={id:readImportId(f.id),name:f.name.trim(),section:f.section==='reminders'?'reminders':null,cards:f.cards.map(parseImportedCard)};
  const ids=[parsed.id,...parsed.cards.map(c=>c.id)].filter(Boolean);
  if(new Set(ids).size!==ids.length)throw new Error('Duplicate IDs in this file. No data was changed.');
  return parsed;
@@ -230,7 +232,7 @@ function folderPlan(f,mode){
  // Match by ID throughout the workspace, including cards moved out of the original folder.
  const folders=state.folders.map(old=>({...old,cards:old.cards.map(c=>updates.has(c.id)?updateCardContent(c,updates.get(c.id)):c)}));
  if(existingFolder){const target=folders.find(old=>old.id===folderId);target.cards.push(...added)}
- else folders.push({id:folderId,name:availableImportName(f.name),cards:added});
+ else folders.push({id:folderId,name:availableImportName(f.name),section:f.section||(section==='reminders'?'reminders':'projects'),cards:added});
  return {...state,active:folderId,folders};
 }
 function cardPlan(c,targetId,mode){
@@ -286,9 +288,8 @@ function commitImport(next){
  const ids=next.folders.flatMap(f=>[f.id,...f.cards.map(c=>c.id)]);
  if(ids.some(id=>!validId(id))||new Set(ids).size!==ids.length)throw new Error('ID conflict. No data was changed.');
  const saved=localStorage.getItem(STORE);
- if(saved===null?state.folders.length!==0:JSON.stringify(normalize(JSON.parse(saved)))!==JSON.stringify(state))throw new Error('Saved data changed in another window. Reopen this app before importing.');
- localStorage.setItem(STORE,JSON.stringify(next));
- state=next;lastSaveOK=true;$('saveStatus').textContent='Saved on this device';$('storageWarning').hidden=true;render();
+ if(saved!==localRaw)throw new Error('Saved data changed in another window. Reopen this app before importing.');
+ state=next;save();render();
 }
 async function importFromFile(input,kind){
  const file=input.files[0];input.value='';if(!file||restoreInProgress)return;
@@ -335,9 +336,146 @@ if($('importCard'))$('importCard').onclick=()=>$('importCardFile').click();
 if($('importFolderFile'))$('importFolderFile').onchange=()=>importFromFile($('importFolderFile'),'folder');
 if($('importCardFile'))$('importCardFile').onchange=()=>importFromFile($('importCardFile'),'card');
 
-$('backupButton').onclick=()=>download(JSON.stringify(state,null,2),'application/json','manuscript-cards-backup-'+new Date().toISOString().slice(0,10)+'.json');
+$('backupButton').onclick=()=>download(JSON.stringify(state,null,2),'application/json','card-editor-backup-'+new Date().toISOString().slice(0,10)+'.json');
 $('restoreButton').onclick=()=>$('restoreFile').click();
-$('restoreFile').onchange=async()=>{const file=$('restoreFile').files[0];$('restoreFile').value='';if(!file)return;restoreInProgress=true;try{const data=normalize(JSON.parse(await file.text()));if(!confirm('Restore this backup? It will replace all folders and cards on this device.'))return;state=data;storageOK=true;save();render()}catch(e){alert('Could not restore backup. '+e.message)}finally{restoreInProgress=false}};
+$('restoreFile').onchange=async()=>{const file=$('restoreFile').files[0];$('restoreFile').value='';if(!file)return;restoreInProgress=true;try{const data=normalize(JSON.parse(await file.text()));if(!confirm('Restore this backup? It will replace all folders and cards on this device.'))return;state=data;storageOK=true;localRaw=localStorage.getItem(STORE);save();render()}catch(e){alert('Could not restore backup. '+e.message)}finally{restoreInProgress=false}};
+/* Stage 2: reminder controls, private repository synchronization and local export. */
+function renderReminder(c){
+ const r=c.reminder; $('reminderEnabled').checked=!!r;$('reminderFields').hidden=!r;
+ $('reminderStart').value=r?.start||'';$('reminderZone').textContent='Time zone: '+(r?.zone||M.localZone());
+ $('reminderUnit').value=r?.unit||'once';$('reminderInterval').value=r?.interval||1;$('reminderInterval').disabled=!r||r.unit==='once';
+ $('reminderChat').checked=!!r?.chat;$('reminderSystem').checked=!!r?.system;
+ const due=M.next(c);$('reminderNext').textContent=due?'Next reminder: '+new Date(due).toLocaleString():c.closed?'Card closed':'No pending occurrence';
+ $('dismissReminder').disabled=!due||Date.parse(due)>Date.now();
+}
+function reminderChange(){
+ const c=current();if(!c)return;
+ if(!$('reminderEnabled').checked){M.patch(c,{reminder:null});save();renderReminder(c);editorInfo();return}
+ const previous=c.reminder;
+ let start=$('reminderStart').value;
+ if(!start){const d=new Date(Date.now()+3600000);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());start=d.toISOString().slice(0,16)}
+ const r=M.reminder({start,zone:previous?.zone||M.localZone(),unit:$('reminderUnit').value,interval:Number($('reminderInterval').value),system:$('reminderSystem').checked,chat:$('reminderChat').checked,dismissedThrough:previous?.dismissedThrough});
+ if(!r){alert('Enter a valid date and time.');renderReminder(c);return}
+ if(previous&&(r.start!==previous.start||r.unit!==previous.unit||r.interval!==previous.interval))r.dismissedThrough=null;
+ M.patch(c,{reminder:r});save();renderReminder(c);editorInfo();
+}
+for(const id of ['reminderEnabled','reminderStart','reminderUnit','reminderInterval','reminderChat','reminderSystem'])$(id).onchange=reminderChange;
+$('dismissReminder').onclick=()=>{const c=current();if(c&&M.dismiss(c)){save();renderReminder(c);editorInfo()}};
+$('saveCard').onclick=()=>{save();void syncEngine?.run()};
+$('saveCloseCard').onclick=()=>{save();if(lastSaveOK){$('editorDialog').close();void syncEngine?.run()}};
+const shownNotifications=new Set();
+function checkReminders(){
+ const due=M.active(state);$('activeCount').textContent=String(due.length);
+ for(const x of due)if(x.card.reminder.system&&globalThis.Notification?.permission==='granted'){
+  const key=x.card.id+':'+x.due;if(shownNotifications.has(key))continue;shownNotifications.add(key);
+  const body='Open Card Editor to review a due reminder.';
+  if(navigator.serviceWorker?.controller)navigator.serviceWorker.ready.then(r=>r.showNotification('Card Editor reminder',{body,tag:'card-'+x.card.id})).catch(()=>{});
+  else try{new Notification('Card Editor reminder',{body})}catch{}
+ }
+ if($('remindersDialog').open)renderDue();
+}
+function renderDue(){
+ const list=$('remindersList');list.replaceChildren();
+ const due=M.scheduled(state);if(!due.length){list.append(el('p','muted','No active reminders.'));return}
+ for(const x of due){const item=el('article');item.append(el('strong','',x.card.title||'Untitled card'),el('p','muted',x.folder.name+' · '+(Date.parse(x.due)<=Date.now()?'Due: ':'Scheduled: ')+new Date(x.due).toLocaleString()));
+  const open=el('button','','Open card');open.onclick=()=>{$('remindersDialog').close();setFolder(x.folder.id);openCard(x.card.id)};
+  const dismiss=el('button','','Dismiss');dismiss.disabled=Date.parse(x.due)>Date.now();dismiss.onclick=()=>{M.dismiss(x.card);save();renderDue();checkReminders();render()};
+  item.append(open,dismiss);list.append(item)}
+}
+$('activeReminders').onclick=()=>{renderDue();$('remindersDialog').showModal()};
+$('enableNotifications').onclick=async()=>{if(!globalThis.Notification){alert('System notifications are not available in this browser.');return}try{const p=await Notification.requestPermission();$('syncDetails').textContent='System notifications: '+p;checkReminders()}catch{alert('System notifications are not supported in this context.')}};
+const S=CardSync,META='card-editor-sync-meta-v2';
+let meta={repo:'atopdotcom/card-editor-data',base:null,last:null};
+try{const v=JSON.parse(localStorage.getItem(META)||'null');if(v&&typeof v.repo==='string')meta=v}catch{}
+function persistMeta(){localStorage.setItem(META,JSON.stringify(meta))}
+let remoteConflict=null,provider=null,runBusy=false,syncTimer=null,mirrorHandle=null,mirrorTimer=null;
+function syncStatus(text,details=''){
+ $('saveStatus').textContent=text;$('syncDetails').textContent=details;
+ $('lastSync').textContent='Last Successful Sync: '+(meta.last?new Date(meta.last).toLocaleString():'Never');
+ $('conflictActions').hidden=!remoteConflict;
+}
+function localSnapshot(){return S.snapshot(state)}
+function same(a,b){return S.canonical(a)===S.canonical(b)}
+function editing(){return !!(editingId||drag||restoreInProgress||$('folderDialog').open)}
+function applyFiles(files){
+ if(editing())throw Error('Finish editing before pulling remote changes.');
+ const previous=state;const next=normalize(S.assemble(files));next.active=next.folders.some(f=>f.id===state.active)?state.active:null;
+ state=next;save();if(!lastSaveOK){state=previous;throw Error('Could not store remote version')}render();
+}
+async function runSync(mode=null){
+ if(runBusy||!provider||!storageOK||!lastSaveOK)return;
+ if(remoteConflict&&!mode)return;
+ if(!navigator.onLine){syncStatus('Saved locally / Pending sync','Offline. Changes will retry after reconnect.');return}
+ if(localStorage.getItem(STORE)!==localRaw){syncStatus('Synchronization failed','Another window changed this device. Reopen before syncing.');return}
+ runBusy=true;syncStatus('Synchronizing');
+ const session=provider;
+ try{
+  const remote=await session.read();if(provider!==session)throw Error('Disconnected');
+  const local=localSnapshot(),hasRemote=Object.keys(remote.files).length>0;let desired;
+  if(mode){
+   if(!remoteConflict||remote.head!==remoteConflict.head)throw Error('GitHub changed since the conflict. Disconnect and reconnect to review again.');
+   desired=mode==='remote'?remote.files:local;
+  }else if(!hasRemote){
+   if(meta.base)throw Error('Remote data disappeared. Refusing to recreate automatically.');
+   desired=local;
+  }else if(!meta.base){
+   // New device with empty default reminder folder can pull automatically. Existing local cards require explicit decision.
+   const empty=state.folders.length===1&&state.folders[0].section==='reminders'&&state.folders[0].name==='My Reminders'&&!state.folders[0].cards.length;
+   if(empty||same(local,remote.files))desired=remote.files;
+   else{remoteConflict=remote;syncStatus('Synchronization failed','Existing local and GitHub data differ. Choose a version after backing up.');return}
+  }else{
+   const merged=S.merge(meta.base,local,remote.files);
+   if(merged.conflicts.length){remoteConflict=remote;syncStatus('Synchronization failed','Concurrent changes conflict. Local and GitHub copies are preserved. Back up before choosing.');return}
+   desired=merged.merged;
+  }
+  if(provider!==session)throw Error('Disconnected');
+  if(!same(localSnapshot(),local)||localStorage.getItem(STORE)!==localRaw)throw Error('Local changes during sync. Retry.');
+  if(!same(desired,local)){
+   if(editing()){syncStatus('Saved locally / Pending sync','Finish editing to receive GitHub changes.');return}
+   applyFiles(desired);desired=localSnapshot();
+  }
+  if(!same(desired,remote.files))await session.write(remote,desired);
+  if(provider!==session)throw Error('Disconnected');
+  meta.base=desired;meta.last=M.now();persistMeta();remoteConflict=null;
+  const pending=!same(localSnapshot(),meta.base);
+  syncStatus(pending?'Saved locally / Pending sync':'All changes synced',pending?'New edits will sync next.':'Private GitHub repository verified.');
+  scheduleMirror();if(pending)syncEngine.schedule();
+ }catch(e){syncStatus('Synchronization failed',String(e.message||e)+' Local data retained.')}finally{runBusy=false}
+}
+syncEngine={run:runSync,schedule(){clearTimeout(syncTimer);if(!runBusy)syncStatus('Saved locally / Pending sync',provider?'Waiting to synchronize.':'Connect a private repository in Settings.');syncTimer=setTimeout(()=>void runSync(),1200);scheduleMirror()}};
+$('settingsOpen').onclick=()=>{$('repoInput').value=meta.repo;$('lastSync').textContent='Last Successful Sync: '+(meta.last?new Date(meta.last).toLocaleString():'Never');$('settingsDialog').showModal()};
+$('connectSync').onclick=async()=>{
+ if(runBusy)return;const repo=$('repoInput').value.trim(),token=$('tokenInput').value.trim();$('tokenInput').value='';
+ if(!repo||!token){syncStatus('Synchronization failed','Enter the private repository and its scoped token.');return}
+ if(meta.repo!==repo&&meta.base&&!confirm('Connect a different repository? The old synchronization history will be discarded; local cards remain.'))return;
+ const candidate=new S.GitHub(repo,token);try{await candidate.verify()}catch(e){candidate.clear();syncStatus('Synchronization failed',e.message);return}
+ provider?.clear();provider=candidate;if(meta.repo!==repo)meta={repo,base:null,last:null};persistMeta();remoteConflict=null;void runSync();
+};
+$('disconnectSync').onclick=()=>{if(runBusy){syncStatus('Synchronizing','Wait for the current synchronization to finish.');return}provider?.clear();provider=null;remoteConflict=null;syncStatus('Saved locally / Pending sync','Disconnected; local changes retained.')};
+$('syncNow').onclick=()=>void runSync();
+$('downloadConflict').onclick=()=>$('backupButton').click();
+$('acceptRemote').onclick=()=>{if(confirm('Replace the local working copy with GitHub? Download a backup first.'))void runSync('remote')};
+$('keepLocal').onclick=()=>{if(confirm('Replace conflicting GitHub data with this device’s version? GitHub history retains the prior commit.'))void runSync('local')};
+function scheduleMirror(){clearTimeout(mirrorTimer);if(mirrorHandle)mirrorTimer=setTimeout(()=>void mirrorFiles(),1000)}
+async function mirrorFiles(){
+ try{
+  const files=localSnapshot();for(const [path,data] of Object.entries(files)){
+   let dir=mirrorHandle;const parts=path.split('/');const filename=parts.pop();for(const p of parts)dir=await dir.getDirectoryHandle(p,{create:true});
+   const h=await dir.getFileHandle(filename,{create:true});const w=await h.createWritable();await w.write(JSON.stringify(data,null,2));await w.close()
+  }
+  $('localFolderStatus').textContent='Local mirror: '+mirrorHandle.name+' (index determines current contents; old files may remain)';
+ }catch{$('localFolderStatus').textContent='Local folder unavailable; browser working copy retained.'}
+}
+$('changeLocalFolder').onclick=async()=>{if(!window.showDirectoryPicker){$('localFolderStatus').textContent='Folder access unsupported. Use Export JSON files.';return}try{mirrorHandle=await window.showDirectoryPicker({mode:'readwrite'});await mirrorFiles()}catch{}};
+$('openLocalFolder').onclick=()=>{if(!mirrorHandle){$('localFolderStatus').textContent='Choose a folder first. This browser cannot launch the file manager directly.';return}alert('Local mirror folder: '+mirrorHandle.name+'. Open it using your device file manager.')};
+$('exportLocalFiles').onclick=()=>download(zip(Object.entries(localSnapshot()).map(([k,v])=>[k,JSON.stringify(v,null,2)])),'application/zip','card-editor-local-files.zip');
+window.addEventListener('storage',e=>{if(e.key===STORE&&e.newValue!==localRaw){lastSaveOK=false;syncStatus('Synchronization failed','Another window saved changes. Reopen before editing; export a backup if you have unsaved changes.')}});
+window.addEventListener('online',()=>void runSync());window.addEventListener('focus',()=>{checkReminders();void runSync()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkReminders();void runSync()}});
+setInterval(()=>{if(!document.hidden){checkReminders();void runSync()}},60000);
+syncStatus('Saved locally / Pending sync','Connect private GitHub repository in Settings.');
+checkReminders();
+
 render();
 
 
@@ -474,3 +612,4 @@ render();
   if(!reg.installing)void checkUpdates();
  }).catch(()=>say('Offline download failed. Reopen when online.'));
 })();
+

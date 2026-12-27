@@ -5,7 +5,7 @@ const CACHE='manuscript-cards-release-'+VERSION;
 // The previous updater auto-activated releases and could not apply a waiting worker.
 // Allow a one-time automatic transition from those versions; subsequent releases wait.
 const MANUAL_UPDATES_FROM='20261222-1541';
-const ASSETS=['./index.html','./style.css','./release.js','./app.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const ASSETS=['./index.html','./style.css','./release.js','./app.js','./model.js','./sync.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 const indexURL=new URL('./index.html',self.registration.scope).href;
 const assetURLs=new Set(ASSETS.map(path=>new URL(path,self.registration.scope).href));
 function activeRelease(worker){
@@ -55,3 +55,4 @@ self.addEventListener('fetch',event=>{
   event.respondWith(caches.open(CACHE).then(cache=>cache.match(request)).then(response=>response||fetch(request)));
  }
 });
+

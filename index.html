@@ -4,29 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#203c34">
-<title>Manuscript Cards</title>
+<title>Card Editor</title>
 <link rel="stylesheet" href="style.css">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-192.png">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▤</span><div class="brand-title"><h1>Manuscript Cards</h1><div class="release-info"><span id="versionLabel"></span><span id="updateStatus" role="status" aria-live="polite"></span></div></div></div>
-  <div class="topactions"><span class="save-status" id="saveStatus" role="status">Saved on this device</span><button id="updateButton" class="small" type="button" title="Updates are checked automatically">Updates</button><button id="installButton" class="small" type="button" style="background:#f5f8f4;color:#203c34;border-color:#f5f8f4">Install App</button><button id="backupButton" class="small" type="button">Backup</button><button id="restoreButton" class="small" type="button">Restore</button><input id="restoreFile" type="file" accept=".json,application/json" hidden></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▤</span><div class="brand-title"><h1 id="editorBrand">Card Editor</h1><div class="release-info"><span id="versionLabel"></span><span id="updateStatus" role="status" aria-live="polite"></span></div></div></div>
+  <div class="topactions"><button id="settingsOpen" class="small" type="button">Settings</button><span class="save-status" id="saveStatus" role="status">Saved locally / Pending sync</span><button id="updateButton" class="small" type="button" title="Updates are checked automatically">Updates</button><button id="installButton" class="small" type="button" style="background:#f5f8f4;color:#203c34;border-color:#f5f8f4">Install App</button><button id="backupButton" class="small" type="button">Backup</button><button id="restoreButton" class="small" type="button">Restore</button><input id="restoreFile" type="file" accept=".json,application/json" hidden></div>
 </header>
 <div id="storageWarning" class="warning" role="alert" hidden></div>
 <main class="workspace">
   <aside class="sidebar">
     <div class="sidebar-heading"><h2>Folders</h2><button id="newFolder" class="primary small" type="button">+ New folder</button></div>
     <button id="importFolder" class="small import-folder" type="button">Import folder</button><input id="importFolderFile" type="file" accept=".json,application/json" hidden>
-    <nav id="folderList" aria-label="Folders"></nav>
-    <p class="sidebar-note">Your writing stays on this device. Use Backup to keep a separate copy.</p>
+    <button id="activeReminders" class="small reminder-view" type="button">All Active Reminders <strong id="activeCount">0</strong></button><nav id="folderList" aria-label="Folders"></nav>
+    <p class="sidebar-note">Private GitHub storage is optional until connected. Local drafts are saved automatically.</p>
   </aside>
   <section class="board">
     <div id="emptyState" class="empty">
       <div class="empty-icon" aria-hidden="true">▤</div>
-      <h2>Start a manuscript</h2>
-      <p>Create a folder for a poem, story or book.</p>
+      <h2 id="emptyTitle">Card Editor</h2>
+      <p id="emptyDescription">Choose a folder or create a new one.</p>
       <button id="emptyCreate" class="primary" type="button">+ New folder</button>
     </div>
     <div id="boardContent" hidden>
@@ -63,9 +63,39 @@
     <label for="cardDescription">Description</label><textarea id="cardDescription" rows="3" placeholder="Brief summary"></textarea>
     <details id="mainTextDetails" class="main-text-details"><summary>Text <span class="muted main-text-hint" id="mainTextHint">Show text</span></summary><label for="cardText" class="sr-only">Text</label><textarea id="cardText" class="manuscript-input" rows="12" placeholder="Write here…"></textarea></details>
     <div class="editor-tools"><div><div class="field-label">Color</div><div id="palette" class="palette" role="group" aria-label="Card color"></div></div><label class="completed"><input id="cardDone" type="checkbox"> Completed</label></div>
+    <p id="cardDates" class="muted dates"></p>
+    <details id="reminderPanel"><summary>Reminder</summary>
+      <label class="completed"><input id="reminderEnabled" type="checkbox"> Enable reminder</label>
+      <div id="reminderFields" hidden>
+        <label for="reminderStart">Date and time</label><input id="reminderStart" type="datetime-local">
+        <p id="reminderZone" class="muted"></p>
+        <label for="reminderUnit">Repeat</label><select id="reminderUnit"><option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>
+        <label for="reminderInterval">Every (selected calendar unit)</label><input id="reminderInterval" type="number" min="1" max="365" value="1">
+        <label class="completed"><input type="checkbox" id="reminderChat"> Notify via ChatGPT (requires automation access)</label>
+        <label class="completed"><input type="checkbox" id="reminderSystem"> System notification (app open)</label>
+        <p id="reminderNext" class="muted"></p><button type="button" id="dismissReminder">Dismiss reminder</button>
+      </div>
+    </details>
     <div class="move-tools"><button id="moveEarlier" type="button">Move earlier</button><button id="moveLater" type="button">Move later</button><span class="muted" id="editorWords"></span></div>
   </div>
-  <div class="dialog-footer editor-footer"><button class="danger" id="deleteCard" type="button">Delete card</button><button class="primary close-dialog" type="button">Done</button></div>
+  <div class="dialog-footer editor-footer"><button class="danger" id="deleteCard" type="button">Delete card</button><button id="saveCard" type="button">Save</button><button class="primary" id="saveCloseCard" type="button">Save and Close</button></div>
+</dialog>
+<dialog id="remindersDialog" aria-labelledby="remindersHeading">
+  <div class="dialog-head"><h2 id="remindersHeading">All Active Reminders</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div>
+  <div id="remindersList"></div>
+</dialog>
+<dialog id="settingsDialog" aria-labelledby="settingsHeading">
+  <div class="dialog-head"><h2 id="settingsHeading">Storage &amp; Synchronization</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div>
+  <p>Use a dedicated private repository. A fine-grained token with Contents read/write for this repository only is kept in memory for this session, not in backups or source code.</p>
+  <label for="repoInput">GitHub Repository (owner/name)</label><input id="repoInput" placeholder="owner/card-editor-data" autocomplete="off">
+  <label for="tokenInput">GitHub access token</label><input id="tokenInput" type="password" autocomplete="off" spellcheck="false">
+  <div class="dialog-footer"><button id="connectSync" type="button" class="primary">Connect &amp; Sync</button><button id="disconnectSync" type="button">Disconnect</button><button id="syncNow" type="button">Sync Now</button></div>
+  <p id="syncDetails" role="status" class="muted"></p><p id="lastSync" class="muted"></p>
+  <div class="dialog-footer" id="conflictActions" hidden><button id="downloadConflict" type="button">Download local backup</button><button id="acceptRemote" type="button">Use GitHub version</button><button id="keepLocal" type="button">Keep local version</button></div>
+  <h3>Local Storage Folder</h3><p id="localFolderStatus" class="muted">Browser storage (always used for durable working draft).</p>
+  <div class="dialog-footer"><button id="changeLocalFolder" type="button">Change Local Folder</button><button id="openLocalFolder" type="button">Open Local Folder</button><button id="exportLocalFiles" type="button">Export JSON files</button></div>
+  <p class="muted">Folder access depends on the browser. On unsupported devices use export. The local mirror is not the authoritative copy.</p>
+  <button id="enableNotifications" type="button">Enable System Notifications</button>
 </dialog>
 <dialog id="importConflictDialog" aria-labelledby="importConflictTitle" aria-describedby="importConflictMessage">
   <div class="dialog-head"><h2 id="importConflictTitle">Import options</h2></div>
@@ -89,8 +119,8 @@
   <div class="dialog-footer"><button id="exportTxt" type="button">Plain text (.txt)</button><button id="exportDocx" class="primary" type="button">Word (.docx)</button></div>
 </dialog>
 <dialog id="installDialog" aria-labelledby="installHeading">
-  <div class="dialog-head"><h2 id="installHeading">Install Manuscript Cards</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div>
-  <div id="installAlready" hidden><p>Manuscript Cards is already installed as an app.</p></div>
+  <div class="dialog-head"><h2 id="installHeading">Install Card Editor</h2><button type="button" class="icon-button close-dialog" aria-label="Close">×</button></div>
+  <div id="installAlready" hidden><p>Card Editor is already installed as an app.</p></div>
   <div id="installApple" hidden>
     <p>On iPhone or iPad, open this page in Safari.</p>
     <ol><li>Tap <strong>Share</strong>.</li><li>Tap <strong>Add to Home Screen</strong> (under More if needed).</li><li>Enable <strong>Open as Web App</strong> if shown, then tap <strong>Add</strong>.</li></ol>
@@ -154,6 +184,7 @@
 })();
 </script>
 <script src="release.js"></script>
-<script src="app.js"></script>
+<script src="model.js"></script><script src="sync.js"></script><script src="app.js"></script>
 </body>
 </html>
+
