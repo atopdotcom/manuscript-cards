@@ -6,7 +6,7 @@ const CACHE=PREFIX+VERSION;
 // The previous updater auto-activated releases and could not apply a waiting worker.
 // Allow a one-time automatic transition from those versions; subsequent releases wait.
 const MANUAL_UPDATES_FROM='20261222-1541';
-const ASSETS=['./index.html','./install.js','./style.css','./release.js','./app.js','./model.js','./sync.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const ASSETS=['./index.html','./merge.js','./conflict-ui.js','./module-bridge.js','./install.js','./style.css','./release.js','./app.js','./model.js','./sync.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 const indexURL=new URL('./index.html',self.registration.scope).href;
 const assetURLs=new Set(ASSETS.map(path=>new URL(path,self.registration.scope).href));
 function activeRelease(worker){
@@ -23,22 +23,38 @@ function activeRelease(worker){
 self.addEventListener('install',event=>{
  event.waitUntil((async()=>{
   const previousKeys=await caches.keys();
+  const active=self.registration.active,activeVersion=await activeRelease(active);
+  if(active&&(!activeVersion||activeVersion===VERSION)&&previousKeys.includes(CACHE))throw Error('Release version must change');
+  const manifestResponse=await fetch(new URL('./bundle-hashes.json',self.registration.scope),{cache:'no-store'});
+  if(!manifestResponse.ok)throw Error('Missing release manifest');
+  const manifest=await manifestResponse.json();
+  if(manifest.version!==VERSION||!manifest.files||Object.keys(manifest.files).length!==ASSETS.length)throw Error('Invalid release manifest');
   const cache=await caches.open(CACHE);
-  // Cache a complete release before replacing the previous offline copy.
-  await cache.addAll(ASSETS.map(path=>new Request(new URL(path,self.registration.scope),{cache:'reload'})));
+  try{
+   for(const path of ASSETS){
+    const expected=manifest.files[path];
+    if(!/^[a-f0-9]{64}$/.test(expected))throw Error('Invalid asset hash');
+    const url=new URL(path,self.registration.scope),response=await fetch(url,{cache:'no-store'});
+    if(!response.ok)throw Error('Incomplete release');
+    const digest=await crypto.subtle.digest('SHA-256',await response.clone().arrayBuffer());
+    const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+    if(hash!==expected)throw Error('Release asset mismatch');
+    await cache.put(url,response);
+   }
+  }catch(e){await caches.delete(CACHE);throw e}
   const release=await cache.match(new URL('./release.js',self.registration.scope));
   const source=await release.text();
   if(source.trim()!=="globalThis.MANUSCRIPT_VERSION = '"+VERSION+"';")throw new Error('Release changed during download.');
-  const active=self.registration.active,activeVersion=await activeRelease(active);
   const legacy=activeVersion?activeVersion<MANUAL_UPDATES_FROM:previousKeys.some(key=>key.startsWith('manuscript-cards-')&&key!==CACHE&&(!key.startsWith('manuscript-cards-release-')||key.slice('manuscript-cards-release-'.length)<MANUAL_UPDATES_FROM));
-  if(!active||legacy)await self.skipWaiting();
+  if(!active||legacy||(activeVersion&&activeVersion<'20261228-1136'))await self.skipWaiting();
  })());
 });
 self.addEventListener('activate',event=>{
  event.waitUntil((async()=>{
   await self.clients.claim();
   const keys=await caches.keys();
-  await Promise.all(keys.filter(key=>key.startsWith(PREFIX)&&key!==CACHE).map(key=>caches.delete(key)));
+  const retained=keys.filter(key=>key.startsWith(PREFIX)).sort().reverse();
+  await Promise.all(retained.slice(6).filter(key=>key!==CACHE).map(key=>caches.delete(key)));
  })());
 });
 self.addEventListener('message',event=>{

@@ -88,3 +88,19 @@ dialog{border-color:#c5cede;box-shadow:0 16px 60px #18294540}dialog::backdrop{ba
 
 /* Future reminders are neutral; due reminders are red. */
 .reminder-due{color:#b31f31;font-weight:700}
+
+/* Keep controls reachable while the card list scrolls. */
+.topbar{position:sticky;top:0;z-index:5;padding-top:max(9px,env(safe-area-inset-top))}
+#syncPhase{font-size:.8rem}#syncProgress{width:70px;height:8px}
+.board{container-type:inline-size}
+.card-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+@container (min-width:760px){.card-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container (min-width:1050px){.card-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container (max-width:340px){.card-grid{grid-template-columns:1fr}}
+@media(orientation:landscape){
+ @container (min-width:620px){.card-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+ @container (min-width:950px){.card-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+}
+@media(orientation:portrait){
+ @container (min-width:341px){.card-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+}

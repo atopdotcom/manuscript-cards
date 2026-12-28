@@ -27,7 +27,11 @@ function warning(message){$('storageWarning').hidden=false;$('storageWarning').t
 try{localRaw=localStorage.getItem(STORE);const raw=localRaw||localStorage.getItem(LEGACY_STORE);if(raw)state=normalize(JSON.parse(raw));section=state.folders.find(f=>f.id===state.active)?.section||'all';if(!localRaw){localStorage.setItem(STORE,JSON.stringify(state));localRaw=localStorage.getItem(STORE)}}catch(e){storageOK=false;lastSaveOK=false;warning('Stored data could not be loaded. Do not overwrite it. Restore a backup to continue.')}
 function save(){
  if(!storageOK){lastSaveOK=false;$('saveStatus').textContent='Not saved';return;}
- try{if(localStorage.getItem(STORE)!==localRaw)throw new Error('Another window changed the saved data. Back up your draft and reopen.');localStorage.setItem(STORE,JSON.stringify(state));localRaw=localStorage.getItem(STORE);lastSaveOK=true;$('saveStatus').textContent='Saved locally / Pending sync';$('storageWarning').hidden=true;syncEngine?.schedule();}
+ try{if(localStorage.getItem(STORE)!==localRaw)throw new Error('Another window changed the saved data. Back up your draft and reopen.');
+ const changed=!localRaw||!syncEngine||!same(CardSync.snapshot(JSON.parse(localRaw)),CardSync.snapshot(state));
+ localStorage.setItem(STORE,JSON.stringify(state));localRaw=localStorage.getItem(STORE);lastSaveOK=true;$('storageWarning').hidden=true;
+ if(changed&&syncEngine){$('saveStatus').textContent='Saved locally / Pending sync';syncEngine.schedule()}
+ queueMicrotask(()=>void refreshSyncIndicator())}
  catch(e){lastSaveOK=false;$('saveStatus').textContent='Not saved';warning('This device could not save your changes. Download a Backup now to protect your writing.')}
 }
 const folder=()=>state.folders.find(f=>f.id===state.active);
@@ -436,8 +440,13 @@ const S=CardSync,META='card-editor-sync-meta-v2';
 let meta={repo:'atopdotcom/card-editor-data',base:null,last:null};
 try{const v=JSON.parse(localStorage.getItem(META)||'null');if(v&&typeof v.repo==='string')meta=v}catch{}
 function persistMeta(){localStorage.setItem(META,JSON.stringify(meta))}
+let syncFailed=false,moduleUpdate="unknown",updateCheckFailed=false;
 let remoteConflict=null,provider=null,runBusy=false,syncTimer=null,mirrorHandle=null,mirrorTimer=null;
 function syncStatus(text,details=''){
+ syncFailed=text==='Synchronization failed';queueMicrotask(()=>void refreshSyncIndicator());
+ $('syncPhase').hidden=text!=='Synchronizing'&&text!=='Connecting';
+ $('syncPhase').textContent=$('syncPhase').hidden?'':details;
+ $('syncProgress').hidden=$('syncPhase').hidden;
  $('saveStatus').textContent=text;$('syncDetails').textContent=details;
  $('lastSync').textContent='Last Successful Sync: '+(meta.last?new Date(meta.last).toLocaleString():'Never');
  $('conflictActions').hidden=!remoteConflict;
@@ -450,19 +459,25 @@ function applyFiles(files){
  const previous=state;const next=normalize(S.assemble(files));if(!same(S.snapshot(next),files))throw Error('Remote conversion would lose data. Sync stopped.');next.active=next.folders.some(f=>f.id===state.active)?state.active:null;
  state=next;save();if(!lastSaveOK){state=previous;throw Error('Could not store remote version')}render();
 }
-async function runSync(mode=null){
+async function runSync(mode=null,choices={}){
  if(runBusy||!provider||!storageOK||!lastSaveOK)return;
  if(remoteConflict&&!mode)return;
  if(!navigator.onLine){syncStatus('Saved locally / Pending sync','Offline. Changes will retry after reconnect.');return}
  if(localStorage.getItem(STORE)!==localRaw){syncStatus('Synchronization failed','Another window changed this device. Reopen before syncing.');return}
- runBusy=true;syncStatus('Synchronizing');
+ runBusy=true;syncStatus('Synchronizing','Reading the GitHub revision…');setSyncControls(true);
  const session=provider;
  try{
   const remote=await session.read();if(provider!==session)throw Error('Disconnected');
+  syncStatus('Synchronizing','Comparing local and GitHub changes…');
   const local=localSnapshot(),hasRemote=Object.keys(remote.files).length>0;let desired;
   if(mode){
    if(!remoteConflict||remote.head!==remoteConflict.head)throw Error('GitHub changed since the conflict. Disconnect and reconnect to review again.');
-   desired=mode==='remote'?remote.files:local;
+   if(mode==='merge'&&(remoteConflict.mergeBase||remoteConflict.mergeHashes)){
+    const result=remoteConflict.mergeBase?CardMerge.files(remoteConflict.mergeBase,local,remote.files,choices):
+     CardMerge.hashed(remoteConflict.mergeHashes,local,remote.files,await S.fingerprints(local),await S.fingerprints(remote.files),choices);
+    if(result.conflicts.length)throw Error('Conflict choices changed. Review again.');
+    S.assemble(result.merged);desired=result.merged;
+   }else desired=mode==='remote'?remote.files:local;
   }else if(!hasRemote){
    if(meta.base)throw Error('Remote data disappeared. Refusing to recreate automatically.');
    desired=local;
@@ -472,10 +487,17 @@ async function runSync(mode=null){
    if(empty||same(local,remote.files))desired=remote.files;
    else{remoteConflict=remote;syncStatus('Synchronization failed','Existing local and GitHub data differ. Choose a version after backing up.');return}
   }else{
-   const merged=meta.hashVersion===1
+   let merged,mergeBase=null;
+   if(meta.hashVersion===1&&meta.head){
+    const base=await session.read(meta.head);mergeBase=base.files;
+    if(!same(await S.fingerprints(base.files),meta.base))throw Error('Acknowledged base no longer matches. Review backups.');
+    merged=CardMerge.files(base.files,local,remote.files);
+    if(!merged.conflicts.length)try{S.assemble(merged.merged)}catch{merged.conflicts.push('Folder or card relationship conflict')}
+   }else merged=meta.hashVersion===1
      ?S.merge(meta.base,local,remote.files,await S.fingerprints(local),await S.fingerprints(remote.files))
-     :S.merge(meta.base,local,remote.files);
-   if(merged.conflicts.length){remoteConflict=remote;syncStatus('Synchronization failed','Concurrent changes conflict. Local and GitHub copies are preserved. Back up before choosing.');return}
+     :CardMerge.files(mergeBase=meta.base,local,remote.files);
+   if(!merged.conflicts.length)try{S.assemble(merged.merged)}catch{merged.conflicts.push('Folder or card relationship conflict')}
+   if(merged.conflicts.length){remoteConflict={...remote,mergeBase,mergeHashes:!mergeBase&&meta.hashVersion===1?meta.base:null};syncStatus('Synchronization failed','Concurrent changes conflict. Local and GitHub copies are preserved. Back up before choosing.');return}
    desired=merged.merged;
   }
   if(provider!==session)throw Error('Disconnected');
@@ -484,14 +506,19 @@ async function runSync(mode=null){
    if(editing()){syncStatus('Saved locally / Pending sync','Finish editing to receive GitHub changes.');return}
    applyFiles(desired);desired=localSnapshot();
   }
-  if(!same(desired,remote.files))await session.write(remote,desired);
+  let acknowledgedHead=remote.head;
+  if(!same(desired,remote.files)){syncStatus('Synchronizing','Writing the merged revision to GitHub…');acknowledgedHead=await session.write(remote,desired)}
+  syncStatus('Synchronizing','Recording the acknowledged revision…');
   if(provider!==session)throw Error('Disconnected');
-  const acknowledged={repo:meta.repo,base:await S.fingerprints(desired),hashVersion:1,last:M.now()};
-   localStorage.setItem(META,JSON.stringify(acknowledged));meta=acknowledged;remoteConflict=null;
+  const acknowledged={repo:meta.repo,base:await S.fingerprints(desired),head:acknowledgedHead,hashVersion:1,last:M.now()};
+   localStorage.setItem(META,JSON.stringify(acknowledged));meta=acknowledged;remoteConflict=null;retryCount=0;clearTimeout(retryTimer);
   const pending=!same(localSnapshot(),desired);
   syncStatus(pending?'Saved locally / Pending sync':'All changes synced',pending?'New edits will sync next.':'Private GitHub repository verified.');
   scheduleMirror();if(pending)syncEngine.schedule();
- }catch(e){syncStatus('Synchronization failed',String(e.message||e)+' Local data retained.')}finally{runBusy=false}
+ }catch(e){
+   syncStatus('Synchronization failed',String(e.message||e)+' Local data retained.');
+   scheduleSyncRetry();
+  }finally{runBusy=false;setSyncControls(false);queueMicrotask(()=>void refreshSyncIndicator())}
 }
 syncEngine={run:runSync,schedule(){clearTimeout(syncTimer);if(!runBusy)syncStatus('Saved locally / Pending sync',provider?'Waiting to synchronize.':'Connect a private repository in Settings.');syncTimer=setTimeout(()=>void runSync(),1200);scheduleMirror()}};
 $('settingsDialog').addEventListener('close',()=>{$('tokenInput').value=''});
@@ -500,21 +527,42 @@ $('connectSync').onclick=async()=>{
  if(runBusy)return;const repo=$('repoInput').value.trim(),token=$('tokenInput').value.trim();
  if(!repo||!token){syncStatus('Synchronization failed','Enter the private repository and its scoped token.');return}
  if(meta.repo!==repo&&meta.base&&!confirm('Connect a different repository? The old synchronization history will be discarded; local cards remain.'))return;
- let candidate;runBusy=true;$('connectSync').disabled=true;syncStatus('Connecting','Verifying private GitHub repository.');
+ let candidate;runBusy=true;setSyncControls(true);syncStatus('Connecting','Verifying private GitHub repository.');
  try{
   candidate=new S.GitHub(repo,token);await candidate.verify();
   provider?.clear();provider=candidate;if(meta.repo!==repo)meta={repo,base:null,last:null};persistMeta();remoteConflict=null;
   $('tokenInput').value='';
  }catch(e){candidate?.clear();syncStatus('Synchronization failed',String(e.message||e)+' Local data retained.');return}
- finally{runBusy=false;$('connectSync').disabled=false}
+ finally{runBusy=false;setSyncControls(false);queueMicrotask(()=>void refreshSyncIndicator())}
  await runSync();
 };
 $('disconnectSync').onclick=()=>{if(runBusy){syncStatus('Synchronizing','Wait for the current synchronization to finish.');return}provider?.clear();provider=null;remoteConflict=null;syncStatus('Saved locally / Pending sync','Disconnected; local changes retained.')};
 $('syncNow').onclick=()=>void runSync();
 $('downloadConflict').onclick=()=>$('backupButton').click();
-$('acceptRemote').onclick=()=>{if(confirm('Replace the local working copy with GitHub? Download a backup first.'))void runSync('remote')};
-$('keepLocal').onclick=()=>{if(confirm('Replace conflicting GitHub data with this device’s version? GitHub history retains the prior commit.'))void runSync('local')};
-function scheduleMirror(){clearTimeout(mirrorTimer);if(mirrorHandle)mirrorTimer=setTimeout(()=>void mirrorFiles(),1000)}
+async function resolveConflict(fallback){
+  if(!remoteConflict||runBusy)return;
+  if(!remoteConflict.mergeBase&&!remoteConflict.mergeHashes){
+   if(confirm('There is no verified common base. Back up first. Replace the whole version with '+(fallback==='local'?'this device':'GitHub')+'?'))await runSync(fallback);
+   return;
+  }
+  const local=localSnapshot();
+  const result=remoteConflict.mergeBase?CardMerge.files(remoteConflict.mergeBase,local,remoteConflict.files):
+   CardMerge.hashed(remoteConflict.mergeHashes,local,remoteConflict.files,await S.fingerprints(local),await S.fingerprints(remoteConflict.files));
+  if(!result.conflicts.length){await runSync('merge',{});return}
+  const choices=await chooseCardConflicts(result.conflicts);
+  if(choices)await runSync('merge',choices);
+ }
+ $('acceptRemote').onclick=()=>void resolveConflict('remote');
+ $('keepLocal').onclick=()=>void resolveConflict('local');
+let retryCount=0,retryTimer=null;
+ function setSyncControls(busy){for(const id of ['syncNow','connectSync','disconnectSync','acceptRemote','keepLocal'])$(id).disabled=busy}
+ function scheduleSyncRetry(){
+  if(!provider||remoteConflict||!navigator.onLine)return;
+  clearTimeout(retryTimer);
+  const delay=Math.max(Math.min(300000,5000*2**Math.min(retryCount++,6)),(provider.retryAt||0)-Date.now());
+  retryTimer=setTimeout(()=>void runSync(),delay);
+ }
+ function scheduleMirror(){clearTimeout(mirrorTimer);if(mirrorHandle)mirrorTimer=setTimeout(()=>void mirrorFiles(),1000)}
 let mirrorQueue=Promise.resolve(),lastMirror='',generation=0,sessionDir='';
 function mirrorFiles(){
  const root=mirrorHandle,raw=JSON.stringify(state);
@@ -577,21 +625,35 @@ render();
   });
  }
  function paint(){
+  moduleUpdate=updateCheckFailed?"failed":applying||checking?"checking":pending?"pending":readyVersion===version?"current":"unknown";
   button.dataset.ready=pending?'true':'false';
   button.textContent=applying?'Updating…':pending?'! Update available':checking?'Checking…':'Updates';
   button.disabled=applying||(!pending&&checking);
   button.title=pending?'Install the downloaded update':'Check now (updates are also checked automatically)';
  }
  function setPending(next){
-  pending=next;
+  pending=next;if(next)requested=true;
   paint();
   if(pending&&!applying)say(pending.version?'Update ready: '+pending.version:'Update downloaded and ready');
   if(pending&&requested)applyWhenSafe();
  }
- function applyWhenSafe(){
+ let checkingSafe=false;
+ async function applyWhenSafe(){
   if(!requested||!pending||applying||reloading||document.visibilityState==='hidden')return;
   if(!lastSaveOK||!storageOK){requested=false;say('Update ready. Back up unsaved writing first.');paint();return}
-  if(restoreInProgress||drag||document.querySelector('dialog[open]')){say('Update ready. Finish editing to apply.');return}
+  if(runBusy||restoreInProgress||drag||document.querySelector('dialog[open]')){say('Update ready. Finish editing or syncing to apply.');return}
+  if(provider){
+   if(checkingSafe)return;
+   checkingSafe=true;
+   try{
+    const raw=localRaw,snap=localSnapshot();
+    const clean=meta.hashVersion===1?same(await S.fingerprints(snap),meta.base):!!meta.base&&same(snap,meta.base);
+    if(raw!==localRaw)return;
+    if(!clean){say('Update ready. Waiting for sync.');if(!runBusy)void runSync();return}
+   }catch{say('Update ready. Verify synchronization first.');return}
+   finally{checkingSafe=false}
+   if(runBusy||editing()||!lastSaveOK||document.hidden)return;
+  }
   if(pending.active){
    reloading=true;applying=true;paint();say('Applying update…');location.reload();return;
   }
@@ -641,7 +703,9 @@ render();
    if(worker.state==='installed'||worker.state==='activated'||worker.state==='redundant'){
     setTimeout(()=>void inspectUpdates(),0);
    }
-   if(worker.state==='redundant'&&!pending&&!applying)say('Download incomplete. Will retry automatically.');
+   if(worker.state==='redundant'&&!pending&&!applying){
+    updateCheckFailed=true;paint();say('Download incomplete. Will retry automatically.');
+   }
   });
  }
  async function checkUpdates(){
@@ -651,11 +715,12 @@ render();
   if(reg.installing){watchInstalling();return}
   checking=true;paint();if(!pending)say('Checking for updates…');
   try{
-   await reg.update();
+   await reg.update();updateCheckFailed=false;
    watchInstalling();
    const ready=await inspectUpdates();
    if(!pending&&!reg.installing)say(ready?'Up to date · available offline':'Preparing offline access…');
   }catch{
+   updateCheckFailed=true;
    if(!pending)say(readyVersion===version?'Check failed · offline copy ready':'Check failed. Will retry automatically.');
   }finally{checking=false;paint()}
  }
@@ -690,7 +755,38 @@ render();
  }).catch(()=>say('Offline download failed. Reopen when online.'));
 })();
 
-
+ let statusKey=null,statusDirty=true;
+ window.marksModule={
+  async status(){
+   const key=localRaw+'|'+JSON.stringify(meta);
+   if(key!==statusKey){
+    const snap=localSnapshot();
+    statusDirty=meta.hashVersion===1?!same(await S.fingerprints(snap),meta.base):!meta.base||!same(snap,meta.base);
+    if(key!==localRaw+'|'+JSON.stringify(meta))return this.status();
+    statusKey=key;
+   }
+   return {protocol:1,id:'cards',version:MANUSCRIPT_VERSION,
+    state:!storageOK||!lastSaveOK?'error':remoteConflict?'conflict':syncFailed?'error':runBusy?'busy':statusDirty?'pending':provider?'normal':'unknown',
+    sync:!storageOK||!lastSaveOK?'failed':remoteConflict?'conflict':syncFailed?'failed':runBusy?'syncing':!provider?'disconnected':statusDirty?'pending':'synced',
+    update:moduleUpdate,lastSync:meta.last,safe:storageOK&&lastSaveOK&&!runBusy&&!editing()&&!restoreInProgress&&!(provider&&statusDirty),settings:true};
+  },
+  command(type){
+   if(type==='SETTINGS')$('settingsOpen').click();
+   else if(type==='CHECK_UPDATES')$('updateButton').click();
+   else throw Error('Unsupported action');
+  }
+ };
+ let indicatorSerial=0;
+ async function refreshSyncIndicator(){
+  const serial=++indicatorSerial;
+  if(!window.marksModule)return;
+  try{
+   const s=await window.marksModule.status();if(serial!==indicatorSerial)return;
+   const labels={failed:'Sync failed',conflict:'Sync conflict',syncing:'Syncing',disconnected:'Saved locally / Sync disconnected',pending:'Saved locally / Pending sync',synced:'Synced'};
+   $('saveStatus').textContent=!lastSaveOK?'Not saved':labels[s.sync]||'Status unknown';
+  }catch{}
+ }
+ queueMicrotask(()=>void refreshSyncIndicator());
 }
 if(navigator.locks?.request){
  navigator.locks.request('card-editor-writer',{ifAvailable:true},lock=>{

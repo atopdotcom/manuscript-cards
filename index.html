@@ -13,7 +13,7 @@
 <body>
 <header class="topbar">
   <div class="brand"><span class="brandmark" aria-hidden="true">▤</span><div class="brand-title"><h1 id="editorBrand">Card Editor</h1><div class="release-info"><span id="versionLabel"></span><span id="updateStatus" role="status" aria-live="polite"></span></div></div></div>
-  <div class="topactions"><span class="save-status" id="saveStatus" role="status">Saved locally / Pending sync</span><button id="installButton" class="small" type="button">Install App</button><button id="backupButton" class="small" type="button">Backup</button><button id="restoreButton" class="small" type="button">Restore</button><input id="restoreFile" type="file" accept=".json,application/json" hidden></div>
+  <div class="topactions"><button id="settingsOpen" class="small" type="button">⚙ Settings</button><button id="updateButton" class="small" type="button">Updates</button><span class="save-status" id="saveStatus" role="status">Saved locally / Pending sync</span><span id="syncPhase" role="status" hidden></span><progress id="syncProgress" aria-label="GitHub synchronization in progress" hidden></progress><button id="installButton" class="small" type="button">Install App</button><button id="backupButton" class="small" type="button">Backup</button><button id="restoreButton" class="small" type="button">Restore</button><input id="restoreFile" type="file" accept=".json,application/json" hidden></div>
 </header>
 <div id="storageWarning" class="warning" role="alert" hidden></div>
 <main class="workspace">
@@ -26,7 +26,7 @@
     </nav>
     <nav id="folderList" aria-label="Folders"></nav>
     <div class="folder-actions"><button id="newFolder" class="primary small" type="button">+ New folder</button><button id="importFolder" class="small" type="button">Import folder</button><input id="importFolderFile" type="file" accept=".json,application/json" hidden></div>
-    <div class="sidebar-footer"><button id="settingsOpen" class="nav-row" type="button"><span class="nav-icon" aria-hidden="true">⚙</span>Settings</button><button id="updateButton" class="nav-row" type="button" title="Updates are checked automatically">Updates</button></div>
+    
   </aside>
   <section class="board">
     <div id="emptyState" class="empty">
@@ -98,7 +98,7 @@
   <label for="tokenInput">GitHub access token</label><input id="tokenInput" type="password" autocomplete="off" spellcheck="false">
   <div class="dialog-footer"><button id="connectSync" type="button" class="primary">Connect &amp; Sync</button><button id="disconnectSync" type="button">Disconnect</button><button id="syncNow" type="button">Sync Now</button></div>
   <p id="syncDetails" role="status" class="muted"></p><p id="lastSync" class="muted"></p>
-  <div class="dialog-footer" id="conflictActions" hidden><button id="downloadConflict" type="button">Download local backup</button><button id="acceptRemote" type="button">Use GitHub version</button><button id="keepLocal" type="button">Keep local version</button></div>
+  <div class="dialog-footer" id="conflictActions" hidden><button id="downloadConflict" type="button">Download local backup</button><button id="acceptRemote" type="button">Resolve with GitHub</button><button id="keepLocal" type="button">Resolve with local copy</button></div>
   <h3>Local Storage Folder</h3><p id="localFolderStatus" class="muted">Browser storage (always used for durable working draft).</p>
   <div class="dialog-footer"><button id="changeLocalFolder" type="button">Change Local Folder</button><button id="openLocalFolder" type="button">Open Local Folder</button><button id="exportLocalFiles" type="button">Export JSON files</button></div>
   <p class="muted">Folder access depends on the browser. On unsupported devices use export. Each folder selection starts a new backup set with five rotating JSON files. Restore the backup named in latest.json.</p>
@@ -147,7 +147,7 @@
 </dialog>
 <script src="install.js"></script>
 <script src="release.js"></script>
-<script src="model.js"></script><script src="sync.js"></script><script src="app.js"></script>
+<script src="model.js"></script><script src="merge.js"></script><script src="sync.js"></script><script src="conflict-ui.js"></script><script src="app.js"></script><script src="module-bridge.js"></script>
 </body>
 </html>
 

@@ -66,8 +66,9 @@ class GitHub {
    if(!r.ok)throw Error('GitHub '+r.status+' ('+method+')');return await r.json()}finally{clearTimeout(timer)}
  }
  async verify(){const repo=await this.req('');if(repo.private!==true||repo.visibility!=='private')throw Error('Refused: repository must be private');this.branch=repo.default_branch;if(!this.branch)throw Error('Initialize repository with README');return repo}
- async read(){
-  await this.verify();const ref=await this.req('/git/ref/heads/'+encodeURIComponent(this.branch));const head=ref.object.sha;
+ async read(atHead=null){
+  await this.verify();if(atHead&&!/^[a-f0-9]{40}$/.test(atHead))throw Error('Invalid base revision');
+  const head=atHead||(await this.req('/git/ref/heads/'+encodeURIComponent(this.branch))).object.sha;
   if(this.cached?.head===head)return this.cached;
   const blobs=new Map();
   const commit=await this.req('/git/commits/'+head),tree=await this.req('/git/trees/'+commit.tree.sha+'?recursive=1');
