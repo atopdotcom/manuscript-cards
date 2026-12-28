@@ -1,11 +1,12 @@
 // A changed release.js is detected by the service worker update algorithm.
 importScripts('./release.js');
 const VERSION=globalThis.MANUSCRIPT_VERSION;
-const CACHE='manuscript-cards-release-'+VERSION;
+const PREFIX='editor:'+self.registration.scope+':';
+const CACHE=PREFIX+VERSION;
 // The previous updater auto-activated releases and could not apply a waiting worker.
 // Allow a one-time automatic transition from those versions; subsequent releases wait.
 const MANUAL_UPDATES_FROM='20261222-1541';
-const ASSETS=['./index.html','./style.css','./release.js','./app.js','./model.js','./sync.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const ASSETS=['./index.html','./install.js','./style.css','./release.js','./app.js','./model.js','./sync.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 const indexURL=new URL('./index.html',self.registration.scope).href;
 const assetURLs=new Set(ASSETS.map(path=>new URL(path,self.registration.scope).href));
 function activeRelease(worker){
@@ -37,7 +38,7 @@ self.addEventListener('activate',event=>{
  event.waitUntil((async()=>{
   await self.clients.claim();
   const keys=await caches.keys();
-  await Promise.all(keys.filter(key=>key.startsWith('manuscript-cards-')&&key!==CACHE).map(key=>caches.delete(key)));
+  await Promise.all(keys.filter(key=>key.startsWith(PREFIX)&&key!==CACHE).map(key=>caches.delete(key)));
  })());
 });
 self.addEventListener('message',event=>{

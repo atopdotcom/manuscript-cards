@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; object-src 'none'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#e9edf7">
 <title>Card Editor</title>
@@ -100,7 +101,7 @@
   <div class="dialog-footer" id="conflictActions" hidden><button id="downloadConflict" type="button">Download local backup</button><button id="acceptRemote" type="button">Use GitHub version</button><button id="keepLocal" type="button">Keep local version</button></div>
   <h3>Local Storage Folder</h3><p id="localFolderStatus" class="muted">Browser storage (always used for durable working draft).</p>
   <div class="dialog-footer"><button id="changeLocalFolder" type="button">Change Local Folder</button><button id="openLocalFolder" type="button">Open Local Folder</button><button id="exportLocalFiles" type="button">Export JSON files</button></div>
-  <p class="muted">Folder access depends on the browser. On unsupported devices use export. The local mirror is not the authoritative copy.</p>
+  <p class="muted">Folder access depends on the browser. On unsupported devices use export. Each folder selection starts a new backup set with five rotating JSON files. Restore the backup named in latest.json.</p>
   <button id="enableNotifications" type="button">Enable System Notifications</button>
 </dialog>
 <dialog id="importConflictDialog" aria-labelledby="importConflictTitle" aria-describedby="importConflictMessage">
@@ -144,51 +145,7 @@
   </div>
   <div class="dialog-footer"><button type="button" class="primary close-dialog">Close</button></div>
 </dialog>
-<script>
-(() => {
-  let deferredPrompt = null;
-  let installed = false;
-  const button = document.getElementById('installButton');
-  const dialog = document.getElementById('installDialog');
-  const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  const isAppleMobile = () => /iPad|iPhone|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const update = () => { button.textContent = standalone() || installed ? 'App Installed' : 'Install App'; };
-  const showHelp = () => {
-    const isInstalled = standalone() || installed;
-    document.getElementById('installAlready').hidden = !isInstalled;
-    document.getElementById('installApple').hidden = isInstalled || !isAppleMobile();
-    document.getElementById('installDesktop').hidden = isInstalled || isAppleMobile();
-    if (!dialog.open) dialog.showModal();
-  };
-  window.addEventListener('beforeinstallprompt', event => {
-    event.preventDefault();
-    deferredPrompt = event;
-  });
-  window.addEventListener('appinstalled', () => {
-    installed = true;
-    deferredPrompt = null;
-    update();
-    if (dialog.open) dialog.close();
-  });
-  button.addEventListener('click', async () => {
-    if (standalone() || installed || !deferredPrompt) { showHelp(); return; }
-    const prompt = deferredPrompt;
-    deferredPrompt = null;
-    try {
-      await prompt.prompt();
-      const choice = await prompt.userChoice;
-      if (choice.outcome === 'accepted') { installed = true; update(); }
-    } catch { showHelp(); }
-  });
-  document.getElementById('copyInstallAddress').addEventListener('click', async () => {
-    const address = document.getElementById('installAddress');
-    const status = document.getElementById('copyInstallStatus');
-    try { await navigator.clipboard.writeText(address.value); status.textContent = 'Copied'; }
-    catch { address.focus(); address.select(); status.textContent = 'Selected. Press Ctrl+C to copy.'; }
-  });
-  update();
-})();
-</script>
+<script src="install.js"></script>
 <script src="release.js"></script>
 <script src="model.js"></script><script src="sync.js"></script><script src="app.js"></script>
 </body>

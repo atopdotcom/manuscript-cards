@@ -1,4 +1,7 @@
 'use strict';
+// Acquire before reading state, including migrations. A second editor must reopen.
+function startApplication(){
+'use strict';
 const $=id=>document.getElementById(id);
 const STORE='card-editor-v2';
 const LEGACY_STORE='manuscript-cards-v1';
@@ -319,7 +322,7 @@ function commitImport(next){
  if(ids.some(id=>!validId(id))||new Set(ids).size!==ids.length)throw new Error('ID conflict. No data was changed.');
  const saved=localStorage.getItem(STORE);
  if(saved!==localRaw)throw new Error('Saved data changed in another window. Reopen this app before importing.');
- state=next;save();render();
+ const previous=state;state=next;save();if(!lastSaveOK){state=previous;throw Error('Import did not save. Previous copy retained.')}render();
 }
 async function importFromFile(input,kind){
  const file=input.files[0];input.value='';if(!file||restoreInProgress)return;
@@ -368,7 +371,10 @@ if($('importCardFile'))$('importCardFile').onchange=()=>importFromFile($('import
 
 $('backupButton').onclick=()=>download(JSON.stringify(state,null,2),'application/json','card-editor-backup-'+new Date().toISOString().slice(0,10)+'.json');
 $('restoreButton').onclick=()=>{if(leaveEditor())$('restoreFile').click()};
-$('restoreFile').onchange=async()=>{const file=$('restoreFile').files[0];$('restoreFile').value='';if(!file)return;restoreInProgress=true;try{const data=normalize(JSON.parse(await file.text()));if(!confirm('Restore this backup? It will replace all folders and cards on this device.'))return;state=data;storageOK=true;localRaw=localStorage.getItem(STORE);save();render()}catch(e){alert('Could not restore backup. '+e.message)}finally{restoreInProgress=false}};
+$('restoreFile').onchange=async()=>{const file=$('restoreFile').files[0];$('restoreFile').value='';if(!file)return;restoreInProgress=true;try{const raw=JSON.parse(await file.text()),data=normalize(raw);
+ if(raw.version===2&&!same(raw,data))throw Error('Backup cannot be restored without changing its fields.');
+ if(!confirm('Restore this backup? It will replace all folders and cards on this device.'))return;if(localStorage.getItem(STORE)!==localRaw)throw Error('Another window changed the data. Reopen first.');
+ const previous=state;state=data;storageOK=true;save();if(!lastSaveOK){state=previous;throw Error('Restore did not save. Previous copy retained.')}render()}catch(e){alert('Could not restore backup. '+e.message)}finally{restoreInProgress=false}};
 /* Stage 2: reminder controls, private repository synchronization and local export. */
 function renderReminder(c){
  const r=c.reminder; $('reminderEnabled').checked=!!r;$('reminderFields').hidden=!r;$('reminderOff').hidden=!!r;
@@ -436,12 +442,12 @@ function syncStatus(text,details=''){
  $('lastSync').textContent='Last Successful Sync: '+(meta.last?new Date(meta.last).toLocaleString():'Never');
  $('conflictActions').hidden=!remoteConflict;
 }
-function localSnapshot(){return S.snapshot(state)}
+function localSnapshot(){return JSON.parse(JSON.stringify(S.snapshot(state)))}
 function same(a,b){return S.canonical(a)===S.canonical(b)}
 function editing(){return !!(editingId||drag||restoreInProgress||$('folderDialog').open)}
 function applyFiles(files){
  if(editing())throw Error('Finish editing before pulling remote changes.');
- const previous=state;const next=normalize(S.assemble(files));next.active=next.folders.some(f=>f.id===state.active)?state.active:null;
+ const previous=state;const next=normalize(S.assemble(files));if(!same(S.snapshot(next),files))throw Error('Remote conversion would lose data. Sync stopped.');next.active=next.folders.some(f=>f.id===state.active)?state.active:null;
  state=next;save();if(!lastSaveOK){state=previous;throw Error('Could not store remote version')}render();
 }
 async function runSync(mode=null){
@@ -466,7 +472,9 @@ async function runSync(mode=null){
    if(empty||same(local,remote.files))desired=remote.files;
    else{remoteConflict=remote;syncStatus('Synchronization failed','Existing local and GitHub data differ. Choose a version after backing up.');return}
   }else{
-   const merged=S.merge(meta.base,local,remote.files);
+   const merged=meta.hashVersion===1
+     ?S.merge(meta.base,local,remote.files,await S.fingerprints(local),await S.fingerprints(remote.files))
+     :S.merge(meta.base,local,remote.files);
    if(merged.conflicts.length){remoteConflict=remote;syncStatus('Synchronization failed','Concurrent changes conflict. Local and GitHub copies are preserved. Back up before choosing.');return}
    desired=merged.merged;
   }
@@ -478,8 +486,9 @@ async function runSync(mode=null){
   }
   if(!same(desired,remote.files))await session.write(remote,desired);
   if(provider!==session)throw Error('Disconnected');
-  meta.base=desired;meta.last=M.now();persistMeta();remoteConflict=null;
-  const pending=!same(localSnapshot(),meta.base);
+  const acknowledged={repo:meta.repo,base:await S.fingerprints(desired),hashVersion:1,last:M.now()};
+   localStorage.setItem(META,JSON.stringify(acknowledged));meta=acknowledged;remoteConflict=null;
+  const pending=!same(localSnapshot(),desired);
   syncStatus(pending?'Saved locally / Pending sync':'All changes synced',pending?'New edits will sync next.':'Private GitHub repository verified.');
   scheduleMirror();if(pending)syncEngine.schedule();
  }catch(e){syncStatus('Synchronization failed',String(e.message||e)+' Local data retained.')}finally{runBusy=false}
@@ -506,16 +515,34 @@ $('downloadConflict').onclick=()=>$('backupButton').click();
 $('acceptRemote').onclick=()=>{if(confirm('Replace the local working copy with GitHub? Download a backup first.'))void runSync('remote')};
 $('keepLocal').onclick=()=>{if(confirm('Replace conflicting GitHub data with this device’s version? GitHub history retains the prior commit.'))void runSync('local')};
 function scheduleMirror(){clearTimeout(mirrorTimer);if(mirrorHandle)mirrorTimer=setTimeout(()=>void mirrorFiles(),1000)}
-async function mirrorFiles(){
- try{
-  const files=localSnapshot();for(const [path,data] of Object.entries(files)){
-   let dir=mirrorHandle;const parts=path.split('/');const filename=parts.pop();for(const p of parts)dir=await dir.getDirectoryHandle(p,{create:true});
-   const h=await dir.getFileHandle(filename,{create:true});const w=await h.createWritable();await w.write(JSON.stringify(data,null,2));await w.close()
+let mirrorQueue=Promise.resolve(),lastMirror='',generation=0,sessionDir='';
+function mirrorFiles(){
+ const root=mirrorHandle,raw=JSON.stringify(state);
+ mirrorQueue=mirrorQueue.then(async()=>{
+  if(!lastSaveOK||root!==mirrorHandle||raw===lastMirror)return;
+  // Each generation has a unique name. Only a verified file receives a completion marker.
+  const parent=await root.getDirectoryHandle('card-editor-backups',{create:true});
+  const session=sessionDir;
+  const dir=await parent.getDirectoryHandle(session,{create:true});
+  const name='backup-'+(1+generation%5);
+  async function write(file,content){
+   const h=await dir.getFileHandle(file,{create:true}),w=await h.createWritable();
+   try{await w.write(content);await w.close()}catch(e){try{await w.abort()}catch{}throw e}
+   if(await (await h.getFile()).text()!==content)throw Error('Mirror verification failed');
   }
-  $('localFolderStatus').textContent='Local mirror: '+mirrorHandle.name+' (index determines current contents; old files may remain)';
- }catch{$('localFolderStatus').textContent='Local folder unavailable; browser working copy retained.'}
+  const data=JSON.parse(raw);
+  if(!same(normalize(data),data))throw Error('Restore verification failed');
+  await write(name+'.json',raw);
+  await write('latest.json',JSON.stringify({file:name+'.json',version:2,saved:M.now()}));
+  if(session!==sessionDir)return;
+  generation++;
+  lastMirror=raw;
+  $('localFolderStatus').textContent='Verified backup in '+root.name+'/card-editor-backups/'+session+'/'+name+'.json';
+ }).catch(()=>{$('localFolderStatus').textContent='Backup failed. Previous snapshots retained. Export a JSON backup.'});
+ return mirrorQueue;
 }
-$('changeLocalFolder').onclick=async()=>{if(!window.showDirectoryPicker){$('localFolderStatus').textContent='Folder access unsupported. Use Export JSON files.';return}try{mirrorHandle=await window.showDirectoryPicker({mode:'readwrite'});await mirrorFiles()}catch{}};
+$('changeLocalFolder').onclick=async()=>{if(!window.showDirectoryPicker){$('localFolderStatus').textContent='Folder access unsupported. Use Export JSON files.';return}try{const selected=await window.showDirectoryPicker({mode:'readwrite'});
+ await mirrorQueue;lastMirror='';generation=0;sessionDir=new Date().toISOString().replace(/[:.]/g,'-')+'-'+uid();mirrorHandle=selected;await mirrorFiles()}catch{}};
 $('openLocalFolder').onclick=()=>{if(!mirrorHandle){$('localFolderStatus').textContent='Choose a folder first. This browser cannot launch the file manager directly.';return}alert('Local mirror folder: '+mirrorHandle.name+'. Open it using your device file manager.')};
 $('exportLocalFiles').onclick=()=>download(zip(Object.entries(localSnapshot()).map(([k,v])=>[k,JSON.stringify(v,null,2)])),'application/zip','card-editor-local-files.zip');
 window.addEventListener('storage',e=>{if(e.key===STORE&&e.newValue!==localRaw){lastSaveOK=false;syncStatus('Synchronization failed','Another window saved changes. Reopen before editing; export a backup if you have unsaved changes.')}});
@@ -663,3 +690,18 @@ render();
  }).catch(()=>say('Offline download failed. Reopen when online.'));
 })();
 
+
+}
+if(navigator.locks?.request){
+ navigator.locks.request('card-editor-writer',{ifAvailable:true},lock=>{
+  if(!lock){
+   document.body.textContent='Card Editor is already open. Close the other window and reload.';
+   return;
+  }
+  startApplication();
+  return new Promise(resolve=>{
+   window.addEventListener('pagehide',()=>resolve(),{once:true});
+   window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+  });
+ }).catch(e=>{console.error(e);document.body.textContent='Unable to start safely. Reload the app.'});
+}else startApplication();
