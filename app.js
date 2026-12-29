@@ -385,7 +385,9 @@ function renderReminder(c){
  $('reminderStart').value=r?.start||'';$('reminderZone').textContent='Time zone: '+(r?.zone||M.localZone());
  $('reminderUnit').value=r?.unit||'once';$('reminderInterval').value=r?.interval||1;$('reminderInterval').disabled=!r||r.unit==='once';
  $('reminderChat').checked=!!r?.chat;$('reminderSystem').checked=!!r?.system;
- const due=M.next(c);$('reminderNext').textContent=due?'Next reminder: '+new Date(due).toLocaleString():c.closed?'Card closed':'No pending occurrence';
+ const due=M.next(c);$('reminderNext').textContent=due?'Next reminder: '+new Date(due).toLocaleString():c.closed?'Card closed':r?.dismissedThrough?'Dismissed':'No pending occurrence';
+ const stamp=r?.dismissedThrough;
+ $('reminderDismissed').hidden=!stamp;$('reminderDismissed').textContent=stamp?'Dismissed: '+new Date(stamp).toLocaleString():'';
  $('dismissReminder').disabled=!due||Date.parse(due)>Date.now();
 }
 function reminderChange(){
@@ -440,7 +442,7 @@ const S=CardSync,META='card-editor-sync-meta-v2';
 let meta={repo:'atopdotcom/card-editor-data',base:null,last:null};
 try{const v=JSON.parse(localStorage.getItem(META)||'null');if(v&&typeof v.repo==='string')meta=v}catch{}
 function persistMeta(){localStorage.setItem(META,JSON.stringify(meta))}
-let syncFailed=false,moduleUpdate="unknown",updateCheckFailed=false;
+let syncFailed=false,moduleUpdate="unknown",updateCheckFailed=false,modulePhase="unknown",moduleTarget=null;
 let remoteConflict=null,provider=null,runBusy=false,syncTimer=null,mirrorHandle=null,mirrorTimer=null;
 function syncStatus(text,details=''){
  syncFailed=text==='Synchronization failed';queueMicrotask(()=>void refreshSyncIndicator());
@@ -632,7 +634,7 @@ render();
   button.title=pending?'Install the downloaded update':'Check now (updates are also checked automatically)';
  }
  function setPending(next){
-  pending=next;if(next)requested=true;
+  pending=next;if(next){requested=true;moduleTarget=next.version||null;modulePhase='waiting'}
   paint();
   if(pending&&!applying)say(pending.version?'Update ready: '+pending.version:'Update downloaded and ready');
   if(pending&&requested)applyWhenSafe();
@@ -654,6 +656,7 @@ render();
    finally{checkingSafe=false}
    if(runBusy||editing()||!lastSaveOK||document.hidden)return;
   }
+  modulePhase='installing';
   if(pending.active){
    reloading=true;applying=true;paint();say('Applying update…');location.reload();return;
   }
@@ -687,6 +690,7 @@ render();
     setPending({worker:null,version:installedVersion,active:true});return true;
    }
    if(!applying){
+    if(readyVersion===version){modulePhase='current';moduleTarget=null}
     setPending(null);
     if(!checking&&!reg?.installing)say(navigator.onLine?'Up to date · available offline':'Offline · saved locally');
    }
@@ -698,8 +702,9 @@ render();
   const worker=reg?.installing;
   if(!worker||worker===watched)return;
   watched=worker;
-  if(!pending&&!applying)say('Downloading update…');
+  if(!pending&&!applying){modulePhase='downloading';void workerRelease(worker).then(v=>{if(v)moduleTarget=v});say('Downloading update…')}
   worker.addEventListener('statechange',()=>{
+   if(worker.state==='installed')modulePhase='verifying';
    if(worker.state==='installed'||worker.state==='activated'||worker.state==='redundant'){
     setTimeout(()=>void inspectUpdates(),0);
    }
@@ -711,16 +716,16 @@ render();
  async function checkUpdates(){
   if(checking||applying||reloading)return;
   if(!reg){if(!pending)say('Preparing offline access…');return}
-  if(!navigator.onLine){await inspectUpdates();if(!pending)say(readyVersion===version?'Offline · saved locally':'Offline · cannot check');return}
+  if(!navigator.onLine){modulePhase='offline';await inspectUpdates();if(!pending)say(readyVersion===version?'Offline · saved locally':'Offline · cannot check');return}
   if(reg.installing){watchInstalling();return}
-  checking=true;paint();if(!pending)say('Checking for updates…');
+  checking=true;modulePhase='checking';paint();if(!pending)say('Checking for updates…');
   try{
    await reg.update();updateCheckFailed=false;
    watchInstalling();
    const ready=await inspectUpdates();
    if(!pending&&!reg.installing)say(ready?'Up to date · available offline':'Preparing offline access…');
   }catch{
-   updateCheckFailed=true;
+   updateCheckFailed=true;modulePhase='failed';
    if(!pending)say(readyVersion===version?'Check failed · offline copy ready':'Check failed. Will retry automatically.');
   }finally{checking=false;paint()}
  }
@@ -768,7 +773,7 @@ render();
    return {protocol:1,id:'cards',version:MANUSCRIPT_VERSION,
     state:!storageOK||!lastSaveOK?'error':remoteConflict?'conflict':syncFailed?'error':runBusy?'busy':statusDirty?'pending':provider?'normal':'unknown',
     sync:!storageOK||!lastSaveOK?'failed':remoteConflict?'conflict':syncFailed?'failed':runBusy?'syncing':!provider?'disconnected':statusDirty?'pending':'synced',
-    update:moduleUpdate,lastSync:meta.last,safe:storageOK&&lastSaveOK&&!runBusy&&!editing()&&!restoreInProgress&&!(provider&&statusDirty),settings:true};
+    update:moduleUpdate,phase:modulePhase,targetVersion:moduleTarget,lastSync:meta.last,safe:storageOK&&lastSaveOK&&!runBusy&&!editing()&&!restoreInProgress&&!(provider&&statusDirty),settings:true};
   },
   command(type){
    if(type==='SETTINGS')$('settingsOpen').click();

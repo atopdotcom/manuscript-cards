@@ -73,7 +73,7 @@
         <label for="reminderInterval">Repeat interval</label><input id="reminderInterval" type="number" min="1" max="365" value="1">
         <div class="remind-channels"><h4>Remind me</h4><p class="channel-in-app"><span aria-hidden="true">✓</span> In the app (badge &amp; list)</p><label class="completed"><input type="checkbox" id="reminderChat"> By ChatGPT (requires automation access)</label>
         <label class="completed"><input type="checkbox" id="reminderSystem"> System notification (app open)</label></div>
-        <p id="reminderNext" class="muted"></p><button type="button" id="dismissReminder">Dismiss reminder</button>
+        <p id="reminderNext" class="muted"></p><p id="reminderDismissed" class="muted" hidden></p><button type="button" id="dismissReminder">Dismiss reminder</button>
       </div>
     </div></section></div></div>
   <div class="dialog-footer editor-footer"><button class="danger" id="deleteCard" type="button">Delete card</button><span class="footer-space"></span><button type="button" class="close-dialog">Close</button><button id="saveCard" type="button">Save</button><button class="primary" id="saveCloseCard" type="button">Save and Close</button></div>

@@ -6,7 +6,7 @@ const CACHE=PREFIX+VERSION;
 // The previous updater auto-activated releases and could not apply a waiting worker.
 // Allow a one-time automatic transition from those versions; subsequent releases wait.
 const MANUAL_UPDATES_FROM='20261222-1541';
-const ASSETS=['./index.html','./merge.js','./conflict-ui.js','./module-bridge.js','./install.js','./style.css','./release.js','./app.js','./model.js','./sync.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const ASSETS=['./index.html','./merge.js','./conflict-ui.js','./module-bridge.js','./update-probe.js','./install.js','./style.css','./release.js','./app.js','./model.js','./sync.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 const indexURL=new URL('./index.html',self.registration.scope).href;
 const assetURLs=new Set(ASSETS.map(path=>new URL(path,self.registration.scope).href));
 function activeRelease(worker){
@@ -73,3 +73,21 @@ self.addEventListener('fetch',event=>{
  }
 });
 
+
+// Only activate from a probe when no application window is using this scope.
+self.addEventListener('message',event=>{
+ if(event.data?.type!=='APPLY_IF_UNUSED')return;
+ const expected='card-editor-writer';
+ event.waitUntil((async()=>{
+  const reply=ok=>event.ports[0]?.postMessage({ok});
+  if(event.data.lock!==expected||!self.navigator?.locks){reply(false);return}
+  try{
+   await self.navigator.locks.request(expected,{ifAvailable:true},async lock=>{
+    if(!lock){reply(false);return}
+    const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+    if(windows.some(w=>w.url.startsWith(self.registration.scope))){reply(false);return}
+    await self.skipWaiting();reply(true);
+   });
+  }catch{reply(false)}
+ })());
+});
